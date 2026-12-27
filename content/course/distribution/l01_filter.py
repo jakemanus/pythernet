@@ -30,6 +30,10 @@ LESSON = Lesson(
         ),
         Predict(
             id="dist-l01-predict",
+            holds={
+                "port": 'the first word, but only if the split gives exactly two words',
+                "status": 'the second word, but only if the split gives exactly two words',
+            },
             prompt="A blank line reaches code that expects two words. What does this print?",
             note=(
                 "<ul><li><code>\"\".split()</code> gives an empty list, because there are no words.</li>"

@@ -2,7 +2,7 @@
 import json
 
 from course import COURSE
-from pfpp.build import export
+from pfpp.build import export, unexplained
 from pfpp.schema import validate
 
 
@@ -113,3 +113,44 @@ def test_rewrite_cards_ship_for_the_main_units_and_tell_the_learner_what_the_sty
         assert "<pre>" in r["note"], r["id"]  # an example of the style, so nothing is assumed
         assert r["when_to_use"], r["id"]
         assert r["hints"], r["id"]
+
+
+def _question(id):
+    return next(q for q in _questions(json.loads(export(COURSE))) if q["id"] == id)
+
+
+def _names(id):
+    return {n["name"]: n for n in _question(id)["names"]}
+
+
+def test_nothing_in_any_question_is_left_unexplained():
+    assert unexplained(COURSE) == []
+
+
+def test_the_parts_question_says_parts_is_an_empty_list():
+    parts = _names("dist-l06-predict")["parts"]
+    assert parts["what"] == "an empty list, with nothing in it" and parts["value"] == "[]"
+    assert "<code>parts</code> is an empty list" in _question("dist-l06-predict")["note"]
+
+
+def test_every_question_says_what_kind_of_thing_each_of_its_variables_is():
+    data = json.loads(export(COURSE))
+    labs = [lab for u in data["units"] for lab in u["labs"]] + data["incidents"]
+    for q in [*_questions(data), *labs]:
+        assert all(n["what"] for n in q["names"]), q["id"]
+        assert q["names_heading"] and "pieces" in q, q["id"]
+
+
+def test_predict_questions_dont_show_a_worked_out_value_that_is_the_answer():
+    for q in _questions(json.loads(export(COURSE))):
+        if q["type"] == "predict":
+            answer = q["options"][q["answer"]]
+            for n in q["names"]:
+                assert n["value"] not in (answer, repr(answer)) or n["value"] in q["code"] + q["setup"], (q["id"], n)
+
+
+def test_every_function_and_symbol_is_explained_in_the_note_or_the_pieces():
+    q = _question("dist-l01-reorder")
+    said = q["note"] + "".join(q["pieces"])
+    for used in ("for", ".splitlines()", ".split()", ".append("):
+        assert used in said, used

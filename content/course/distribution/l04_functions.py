@@ -30,6 +30,9 @@ LESSON = Lesson(
         ),
         Predict(
             id="dist-l04-predict",
+            holds={
+                "v": 'whatever vlan_of hands back. Working that out is part of the question',
+            },
             prompt="What does this whole program show on screen, from start to finish?",
             note="<p>A function hands a value back only with <code>return</code>. A function without one gives back <code>None</code>. <code>print</code> only shows text on screen. <code>line.split()[1]</code> is the second word.</p>",
             code='def vlan_of(line):\n    print(line.split()[1])\n\nv = vlan_of("Et1 10")\nprint(v)',

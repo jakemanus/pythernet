@@ -45,6 +45,19 @@
 .note .prose { font-size: 16px; }
 .note .prose > :last-child { margin-bottom: 0; }
 .note .prose pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* What each name holds: right under the code, so it can be read off while looking at it */
+.holds { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 14px; }
+.holds__head { margin: 0 0 6px; font-size: 14px; font-weight: 700; color: var(--signal); }
+.holds dl { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.holds dt { font: 600 15px/1.4 var(--mono); }
+.holds dd { margin: 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.holds code { font-family: var(--mono); white-space: pre-wrap; }
+.holds pre { max-width: 100%; margin: 4px 0; font: 13px/1.45 var(--mono); white-space: pre; overflow: auto; max-height: 12em; }
+.holds__more { display: block; color: var(--muted); }
+.pieces { border: 1px solid var(--line); border-radius: 10px; }
+.pieces summary { min-height: 44px; box-sizing: border-box; padding: 11px 14px; font-size: 15px; font-weight: 600; color: var(--signal); cursor: pointer; }
+.pieces summary:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; border-radius: 10px; }
+.pieces ul { margin: 0; padding: 0 14px 12px 32px; font-size: 15px; display: grid; gap: 6px; }
 .variants__rule { margin: 0; font-size: 15px; color: var(--muted); }
 .codeblock { margin: 0; padding: 12px 14px; font: 16px/1.7 var(--mono); background: #0a1522; border: 1px solid var(--line); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .options, .tokens, .pool { display: flex; flex-direction: column; gap: 10px; }

@@ -43,6 +43,8 @@ QUIZ = [
         id="dist-quiz-error",
         prompt="This catches an error and prints its name. Which one?",
         note=(
+            "<p>Python runs the lines under <code>try:</code>. If one fails, <code>except Exception as e:</code> catches the error and calls it <code>e</code>. "
+            "<code>type(e).__name__</code> is that error's name.</p>"
             "<ul><li><code>IndexError</code>: a list position that doesn't exist.</li>"
             "<li><code>KeyError</code>: a dict key that doesn't exist.</li>"
             "<li><code>ValueError</code>: the right type but a value that can't be used, such as text that isn't a number given to <code>int()</code>.</li>"

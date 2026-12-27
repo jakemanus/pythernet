@@ -45,6 +45,9 @@ QUIZ = [
     ),
     Predict(
         id="netmiko-quiz-text",
+        holds={
+            "output": 'whatever send_command gives back. What kind of thing that is, is the question',
+        },
         prompt="What does this print?",
         note=rules(SEND, "<code>type(x).__name__</code> is the name of x's type: <code>str</code> is text, <code>list</code> is a list and <code>dict</code> is a dict."),
         setup=SETUP,
