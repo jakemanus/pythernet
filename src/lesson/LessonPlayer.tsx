@@ -6,6 +6,7 @@ import type { RunInput, RunResult } from '../runner/protocol'
 import { CodeEditor } from '../editor/CodeEditor'
 import './LessonPlayer.css'
 import { predictAnswer, tapFillAnswer } from './answers'
+import { CodeGuide } from './CodeGuide'
 import { Given } from './Given'
 import { AnotherWay, Predict, Reorder, SpotBug, TapFill } from './TapSteps'
 import { Dock, RunResultView } from './RunResultView'
@@ -255,6 +256,8 @@ function Code({ step, lessonId, runner, record, onNext, last, finishLabel, now, 
         </div>
       )}
       {result && <RunResultView result={result} />}
+      {/* below the result, so a run's output isn't pushed off the screen */}
+      <CodeGuide step={step} />
       {passed && step.alternatives.length > 0 && (
         <section className="alts" aria-labelledby={`${step.id}-alts`}>
           <h2 id={`${step.id}-alts`}>Other ways to write it</h2>

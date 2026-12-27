@@ -28,6 +28,11 @@ QUIZ = [
     ),
     SpotBug(
         id="core-quiz-return",
+        holds={
+            "text": 'text with one port on each line, like "Et1 up", then "Et2 down"',
+            "out": 'an empty list at the start. The loop adds to it',
+            "line": 'one line of the text at a time, such as "Et1 up"',
+        },
         prompt="names(text) should return the first word of every line. It returns only the first line's. Tap the broken line.",
         note="<p><code>return</code> ends the function straight away. Its indentation decides whether it's inside the loop. <code>line.split()[0]</code> is the first word of the line.</p>",
         code='def names(text):\n    out = []\n    for line in text.splitlines():\n        out.append(line.split()[0])\n        return out',

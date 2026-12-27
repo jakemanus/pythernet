@@ -2,8 +2,16 @@
 // Ids are permanent: progress is stored against them.
 
 export type ExplainStep = { id: string; type: 'explain'; body: string; example?: string; example_output?: string }
+/** Worked out by the pipeline (content/pfpp/holds.py and pieces.py) by running the question's own code. */
+export type Explained = {
+  /** what every variable holds; more is anything else to know, such as that a loop sets it again */
+  names?: { name: string; what: string; value: string; more: string }[]
+  names_heading?: string
+  /** what each function, keyword and symbol in the code does, unless the note says it already; trusted HTML */
+  pieces?: string[]
+}
 /** What a question shows besides itself, so nothing it relies on is hidden. */
-type Shown = {
+type Shown = Explained & {
   /** the Python rules it relies on; trusted HTML from our own content pipeline */
   note?: string
   /** starting values, files and sample data, by label */
@@ -32,7 +40,7 @@ export type Rewrite = CodeStep & { of: string; when_to_use: string }
 export type Step = ExplainStep | TapFillStep | ReorderStep | PredictStep | SpotBugStep | AnotherWayStep | CodeStep
 
 export type Lesson = { id: string; title: string; minutes: number; steps: Step[] }
-export type Lab = {
+export type Lab = Explained & {
   id: string; title: string; prompt: string; files: Record<string, string>
   starter: string; solution: string; checks: string; hints: string[]
 }

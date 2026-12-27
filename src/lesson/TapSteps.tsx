@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react'
 import type { AnotherWayStep, PredictStep, ReorderStep, SpotBugStep, TapFillStep } from '../course/course'
 import { pieces } from './answers'
+import { CodeGuide } from './CodeGuide'
 import { Given } from './Given'
 import type { PythonRunner } from './LessonPlayer'
 
@@ -25,6 +26,7 @@ export function Predict({ step, locked, onCheck }: StepProps<PredictStep>) {
       <p className="prompt">{step.prompt}</p>
       <Given step={step} />
       <pre className="codeblock">{step.code}</pre>
+      <CodeGuide step={step} />
       <div className="options" role="group" aria-label="Answers">
         {step.options.map((o, i) => (
           <button
@@ -77,6 +79,7 @@ export function TapFill({ step, locked, onCheck }: StepProps<TapFillStep>) {
           ),
         )}
       </pre>
+      <CodeGuide step={step} />
       {!locked && (
         <>
           <div className="tokens" role="group" aria-label="Pieces">
@@ -150,6 +153,7 @@ export function Reorder({ step, locked, onCheck, runner }: StepProps<ReorderStep
         ))}
         {!locked && built.length < step.lines.length && <li className="built__next">Tap a line below</li>}
       </ol>
+      <CodeGuide step={step} />
       {!locked && (
         <>
           <div className="pool" role="group" aria-label="Lines">
@@ -196,6 +200,7 @@ export function SpotBug({ step, locked, onCheck }: StepProps<SpotBugStep>) {
           </button>
         ))}
       </div>
+      <CodeGuide step={step} />
       {!locked && <CheckDock disabled={pick === null} onClick={() => onCheck(pick === step.bug_line)} />}
     </>
   )
@@ -213,6 +218,7 @@ export function AnotherWay({ step, locked, onCheck }: StepProps<AnotherWayStep>)
         <pre className="terminal__code">{step.reference}</pre>
         {step.result && <pre className="terminal__out">{step.result}</pre>}
       </figure>
+      <CodeGuide step={step} />
       <p className="variants__rule">
         Pick Same if {step.target} ends up equal to that. Text never equals a number. Pick Different for anything else, including code that crashes.
       </p>

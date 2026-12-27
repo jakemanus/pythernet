@@ -55,6 +55,9 @@ LESSON = Lesson(
         ),
         Predict(
             id="netmiko-l03-predict",
+            holds={
+                "conn": 'an open connection to the device, but only if the login works',
+            },
             prompt="leaf4 answers, but refuses our password. What does this print?",
             note=rules(LOGIN_RULE, TIMEOUT, AUTH, TRY),
             setup=SETUP, given=GIVEN,
@@ -73,6 +76,9 @@ LESSON = Lesson(
         ),
         SpotBug(
             id="netmiko-l03-bug",
+            holds={
+                "conn": 'an open connection to the device, but only if the login works',
+            },
             prompt=(
                 "This should print leaf4 login failed. It crashes with NetmikoAuthenticationException instead. Tap the broken line."
             ),

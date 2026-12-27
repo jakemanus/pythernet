@@ -5,6 +5,7 @@ import type { ProgressEvent } from '../engine/engine'
 import type { PythonRunner } from '../lesson/LessonPlayer'
 import type { RunResult } from '../runner/protocol'
 import { CodeEditor } from '../editor/CodeEditor'
+import { CodeGuide } from '../lesson/CodeGuide'
 import { Dock, RunResultView } from '../lesson/RunResultView'
 import '../lesson/LessonPlayer.css'
 import './LabPlayer.css'
@@ -116,6 +117,8 @@ export function LabPlayer({ lab, runner, record, onDone, onExit, clock = () => n
         )}
         {cleared && <p className="lab__cleared">{ticketDay ? 'Ticket closed' : 'Lab cleared'}. Every check passed against the real files.</p>}
         {result && <RunResultView result={result} />}
+        {/* below the result, so a run's output isn't pushed off the screen */}
+        <CodeGuide step={lab} />
         {cleared ? (
           <Dock onClick={onDone}>Back to the map</Dock>
         ) : (

@@ -50,6 +50,7 @@ class TapFill:
     setup: str = ""
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
+    holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
     type: str = field(default="tap_fill", init=False)
 
 
@@ -61,6 +62,7 @@ class Reorder:
     setup: str = ""
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
+    holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
     type: str = field(default="reorder", init=False)
 
 
@@ -74,6 +76,7 @@ class Predict:
     setup: str = ""
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
+    holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
     type: str = field(default="predict", init=False)
 
 
@@ -88,6 +91,7 @@ class SpotBug:
     setup: str = ""
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
+    holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
     type: str = field(default="spot_bug", init=False)
 
 
@@ -109,6 +113,7 @@ class AnotherWay:
     when_to_use: str
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
+    holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
     type: str = field(default="another_way", init=False)
 
 
@@ -124,6 +129,7 @@ class Code:
     setup: str = ""
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
+    holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
     type: str = field(default="code", init=False)
 
 
@@ -149,6 +155,7 @@ class Lab:
     solution: str
     checks: str
     hints: list[str] = field(default_factory=list)
+    holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
 
 
 @dataclass
@@ -186,13 +193,14 @@ class Rewrite:
     setup: str = ""
     note: str = ""
     given: dict[str, str] = field(default_factory=dict)
+    holds: dict[str, str] = field(default_factory=dict)
 
     def step(self) -> Code:
         """The code step the learner plays."""
         checks = self.checks.rstrip("\n") + f"\ncheck_style(uses={self.uses!r}, avoids={self.avoids!r})\n"
         return Code(
             id=self.id, prompt=self.prompt, starter=self.starter, solution=self.solution, checks=checks,
-            hints=self.hints, setup=self.setup, note=self.note, given=self.given,
+            hints=self.hints, setup=self.setup, note=self.note, given=self.given, holds=self.holds,
         )
 
 

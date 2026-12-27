@@ -38,11 +38,14 @@ LESSON = Lesson(
             id="dist-l06-predict",
             prompt="This catches an error and prints its name. Which one?",
             note=(
+                "<p>Python runs the lines under <code>try:</code>. If one fails, <code>except Exception as e:</code> catches the error and calls it <code>e</code>. "
+                "<code>type(e).__name__</code> is that error's name.</p>"
                 "<ul><li><code>IndexError</code>: a list position that doesn't exist.</li>"
                 "<li><code>KeyError</code>: a dict key that doesn't exist.</li>"
                 "<li><code>ValueError</code>: the right type but a value that can't be used, such as text that isn't a number given to <code>int()</code>.</li>"
                 "<li><code>TypeError</code>: types that don't work together, such as text plus a number.</li>"
-                "<li><code>\"\".split()</code> gives an empty list, <code>[]</code>.</li></ul>"
+                "</ul><p><code>.split()</code> chops text into a list of words. <code>\"\"</code> is text with no words in it, so <code>parts</code> is an empty list, <code>[]</code>. "
+                "<code>parts[1]</code> asks for its second item.</p>"
             ),
             code='try:\n    parts = "".split()\n    print(parts[1])\nexcept Exception as e:\n    print(type(e).__name__)',
             options=["IndexError", "KeyError", "ValueError", "TypeError"],
@@ -50,8 +53,13 @@ LESSON = Lesson(
         ),
         Predict(
             id="dist-l06-predict-2",
+            holds={
+                "total": 'the result of "3" + 1, but only if Python can work it out. "3" is in quotes, so it\'s text. 1 is a number',
+            },
             prompt="This catches an error and prints its name. Which one?",
             note=(
+                "<p>Python runs the lines under <code>try:</code>. If one fails, <code>except Exception as e:</code> catches the error and calls it <code>e</code>. "
+                "<code>type(e).__name__</code> is that error's name.</p>"
                 "<ul><li><code>ValueError</code>: the right type but a value that can't be used, such as text that isn't a number given to <code>int()</code>.</li>"
                 "<li><code>TypeError</code>: types that don't work together, such as text plus a number.</li>"
                 "<li><code>NameError</code>: a variable that was never set.</li>"
