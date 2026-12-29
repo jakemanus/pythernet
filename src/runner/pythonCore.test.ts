@@ -49,6 +49,15 @@ describe('real Python via Pyodide', () => {
     expect((await core.run('open("status.txt")', '')).error?.type).toBe('FileNotFoundError')
   })
 
+  it('runs shell steps in the practice shell, on files, and says where a mistake is', async () => {
+    const files = { 'ports.txt': 'Et1 up\nEt2 down\n' }
+    const checks = 'check("down", out, "1")\nopen("ports.txt", "a").write("Et3 down\\n")\ncheck("later", again(), "2")'
+    const r = await core.run('grep -c down ports.txt', checks, '', files, 'shell')
+    expect(r).toMatchObject({ ok: true, stdout: '1\n', error: null })
+    expect((await core.run('echo 1', checks, '', files, 'shell')).checks[1]).toMatchObject({ passed: false, got: '1', expected: '2' })
+    expect((await core.run("echo ok\necho 'oops", '', '', files, 'shell')).error).toMatchObject({ type: 'Shell error', line: 2 })
+  })
+
   it('every rewrite card starts from a working answer in the old style, and its answer passes', async () => {
     const rewrites = course.rewrites ?? []
     expect(rewrites.length).toBeGreaterThan(0)
@@ -66,15 +75,15 @@ describe('real Python via Pyodide', () => {
     expect(labs.length).toBeGreaterThanOrEqual(8)
     for (const lab of labs) {
       const { files } = lab
-      expect((await core.run(lab.solution, lab.checks, '', files)).ok, lab.id).toBe(true)
-      expect((await core.run(lab.starter, lab.checks, '', files)).ok, lab.id).toBe(false)
+      expect((await core.run(lab.solution, lab.checks, '', files, lab.lang)).ok, lab.id).toBe(true)
+      expect((await core.run(lab.starter, lab.checks, '', files, lab.lang)).ok, lab.id).toBe(false)
     }
   })
 
   it("every lesson and quiz answer passes its checks in the browser's Python", async () => {
     const steps = course.units.flatMap((u) => [...u.lessons.flatMap((l) => l.steps), ...(u.quiz ?? [])])
     for (const s of steps.filter((s): s is CodeStep => s.type === 'code')) {
-      const r = await core.run(s.solution, s.checks, s.setup)
+      const r = await core.run(s.solution, s.checks, s.setup, {}, s.lang)
       expect(r, s.id).toMatchObject({ ok: true })
     }
   }, 60_000)

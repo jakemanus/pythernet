@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Union
 
-from pfpp.harness import STYLES, fresh_simulators, run, simulate
+from pfpp.harness import STYLES, fresh_simulators, run, run_shell, simulate, use_shell
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 BLANK_RE = re.compile(r"\{(\d+)\}")
@@ -25,6 +25,9 @@ MAX_HINTS = 3
 # Pretend versions of libraries that need a network, one file each. They ship inside course.json.
 SIMULATED = {p.stem: p.read_text(encoding="utf-8") for p in sorted((Path(__file__).resolve().parent.parent / "sim").glob("*.py"))}
 simulate(SIMULATED)
+SHELL = (Path(__file__).resolve().parent / "shell.py").read_text(encoding="utf-8")
+use_shell(SHELL)
+LANGS = ("python", "shell")
 
 
 class ContentError(Exception):
@@ -37,6 +40,8 @@ class Explain:
     id: str
     body: str  # small subset of HTML: <p>, <code>, <b>, <ul>/<li>
     example: str = ""  # runnable code; its real output is captured at export
+    lang: str = "python"
+    setup: str = ""  # makes files for the example to work on. The example should show what's in them
     type: str = field(default="explain", init=False)
 
 
@@ -51,6 +56,7 @@ class TapFill:
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
     holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
+    lang: str = "python"  # or "shell": the code is Linux commands
     type: str = field(default="tap_fill", init=False)
 
 
@@ -63,6 +69,7 @@ class Reorder:
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
     holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
+    lang: str = "python"  # or "shell": the code is Linux commands
     type: str = field(default="reorder", init=False)
 
 
@@ -77,6 +84,7 @@ class Predict:
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
     holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
+    lang: str = "python"  # or "shell": the code is Linux commands
     type: str = field(default="predict", init=False)
 
 
@@ -92,6 +100,7 @@ class SpotBug:
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
     holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
+    lang: str = "python"  # or "shell": the code is Linux commands
     type: str = field(default="spot_bug", init=False)
 
 
@@ -114,6 +123,7 @@ class AnotherWay:
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
     holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
+    lang: str = "python"  # or "shell": the code is Linux commands
     type: str = field(default="another_way", init=False)
 
 
@@ -130,6 +140,7 @@ class Code:
     note: str = ""  # the Python rules the question relies on (small HTML), shown above it
     given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
     holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
+    lang: str = "python"  # or "shell": the code is Linux commands
     type: str = field(default="code", init=False)
 
 
@@ -156,6 +167,7 @@ class Lab:
     checks: str
     hints: list[str] = field(default_factory=list)
     holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
+    lang: str = "python"  # or "shell": the code is Linux commands
 
 
 @dataclass
@@ -194,6 +206,8 @@ class Rewrite:
     note: str = ""
     given: dict[str, str] = field(default_factory=dict)
     holds: dict[str, str] = field(default_factory=dict)
+
+    lang = "python"  # styles are checked by parsing Python
 
     def step(self) -> Code:
         """The code step the learner plays."""
@@ -239,7 +253,23 @@ def _in_dir_with(files):
             os.chdir(old)
 
 
-def value_of(setup, code, target):
+def _shell_outcome(code, setup, files=None):
+    """What commands print, and the files they leave behind."""
+    ns: dict = {}
+    with _in_dir_with(files or {}):
+        exec(setup, ns)
+        text, _ = run_shell(code, ns)
+        left = {str(p): p.read_text(encoding="utf-8") for p in sorted(Path().rglob("*")) if p.is_file()}
+    return text, left
+
+
+def value_of(setup, code, target, lang="python"):
+    """(did it run, what it leaves in target). For shell commands, target is what they print."""
+    if lang == "shell":
+        try:
+            return True, _shell_outcome(code, setup)[0]
+        except Exception as exc:
+            return False, type(exc).__name__
     ns: dict = {}
     fresh_simulators()
     try:
@@ -251,9 +281,9 @@ def value_of(setup, code, target):
     return True, ns.get(target)
 
 
-def _check_runnable(item_id, what, code, checks, setup="", files=None):
+def _check_runnable(item_id, what, code, checks, setup="", files=None, lang="python"):
     with _in_dir_with(files or {}):
-        result = run(code, checks, setup=setup)
+        result = run(code, checks, setup=setup, lang=lang)
     if not result["ok"]:
         detail = result["error"]["traceback"] if result["error"] else "; ".join(
             f"{c['name']}: got {c['got']}, expected {c['expected']}" for c in result["checks"] if not c["passed"]
@@ -262,8 +292,13 @@ def _check_runnable(item_id, what, code, checks, setup="", files=None):
     return result
 
 
-def _outcome(code, setup):
+def _outcome(code, setup, lang="python"):
     """What a learner can tell apart: the printed output, or the final variables when nothing is printed."""
+    if lang == "shell":
+        try:
+            return _shell_outcome(code, setup)
+        except Exception:
+            return None
     ns: dict = {}
     fresh_simulators()
     out = io.StringIO()
@@ -281,21 +316,26 @@ def _check_only_one_answer(step):
     def fill(tokens):
         return BLANK_RE.sub(lambda m: tokens[int(m.group(1))], step.code)
 
-    wanted = _outcome(fill(step.answer), step.setup)
+    wanted = _outcome(fill(step.answer), step.setup, step.lang)
     for tokens in itertools.permutations(step.tokens, len(step.answer)):
-        if list(tokens) != step.answer and _outcome(fill(tokens), step.setup) == wanted:
+        if list(tokens) != step.answer and _outcome(fill(tokens), step.setup, step.lang) == wanted:
             _fail(step.id, f"{list(tokens)} works too, but would be marked wrong")
 
 
 def _validate_step(step):
     sid = step.id
-    if getattr(step, "setup", "") and not step.given and re.search(r"^\s*(def|class) ", step.setup, re.M):
+    if step.lang not in LANGS:
+        _fail(sid, f"lang must be one of {LANGS}")
+    asked = not isinstance(step, Explain)
+    if asked and step.lang == "shell" and step.setup and not step.given:
+        _fail(sid, "setup is Python, which a shell question shouldn't show: use given to say what's there instead")
+    if asked and step.setup and not step.given and re.search(r"^\s*(def|class) ", step.setup, re.M):
         _fail(sid, "setup has helper code in it: use given to say what the learner should see instead")
     if isinstance(step, Explain):
         if not step.body.strip():
             _fail(sid, "explain step needs a body")
         if step.example:
-            _check_runnable(sid, "example", step.example, "")
+            _check_runnable(sid, "example", step.example, "", setup=step.setup, lang=step.lang)
     elif isinstance(step, TapFill):
         blanks = sorted({int(n) for n in BLANK_RE.findall(step.code)})
         if blanks != list(range(len(step.answer))):
@@ -306,12 +346,12 @@ def _validate_step(step):
         if [int(n) for n in BLANK_RE.findall(step.code)] != blanks:
             _fail(sid, "number the blanks in the order they appear: the app fills them in that order")
         filled = BLANK_RE.sub(lambda m: step.answer[int(m.group(1))], step.code)
-        _check_runnable(sid, "code with answers filled in", filled, "", setup=step.setup)
+        _check_runnable(sid, "code with answers filled in", filled, "", setup=step.setup, lang=step.lang)
         _check_only_one_answer(step)
     elif isinstance(step, Reorder):
         if len(step.lines) < 2:
             _fail(sid, "reorder needs at least two lines")
-        result = _check_runnable(sid, "lines in order", "\n".join(step.lines), "", setup=step.setup)
+        result = _check_runnable(sid, "lines in order", "\n".join(step.lines), "", setup=step.setup, lang=step.lang)
         if not result["stdout"].strip():
             _fail(sid, "reorder must print something: the app grades other orders by their output")
     elif isinstance(step, Predict):
@@ -320,7 +360,7 @@ def _validate_step(step):
         shown = [" ".join(o.split()) for o in step.options]  # how options look once rendered
         if len(set(shown)) != len(shown):
             _fail(sid, "two options look the same on screen (they differ only in spaces)")
-        result = _check_runnable(sid, "code", step.code, "", setup=step.setup)
+        result = _check_runnable(sid, "code", step.code, "", setup=step.setup, lang=step.lang)
         if result["stdout"].strip() != step.options[step.answer].strip():
             _fail(sid, f"real output {result['stdout'].strip()!r} is not option {step.answer}")
     elif isinstance(step, SpotBug):
@@ -329,24 +369,24 @@ def _validate_step(step):
             _fail(sid, "bug_line is outside the code")
         fixed = lines[:]
         fixed[step.bug_line] = step.fixed_line
-        _check_runnable(sid, "fixed code", "\n".join(fixed), "", setup=step.setup)
+        _check_runnable(sid, "fixed code", "\n".join(fixed), "", setup=step.setup, lang=step.lang)
     elif isinstance(step, AnotherWay):
-        ok, ref = value_of(step.setup, step.reference, step.target)
+        ok, ref = value_of(step.setup, step.reference, step.target, step.lang)
         if not ok:
             _fail(sid, f"reference raises {ref}")
         for v in step.variants:
-            ran, val = value_of(step.setup, v.code, step.target)
+            ran, val = value_of(step.setup, v.code, step.target, step.lang)
             matches = ran and val == ref
             if matches != v.same:
                 _fail(sid, f"variant {v.code!r} is marked same={v.same} but it {'matches' if matches else 'differs'}")
     elif isinstance(step, Code):
         if len(step.hints) > MAX_HINTS:
             _fail(sid, f"at most {MAX_HINTS} hints")
-        _check_runnable(sid, "solution", step.solution, step.checks, setup=step.setup)
+        _check_runnable(sid, "solution", step.solution, step.checks, setup=step.setup, lang=step.lang)
         for alt in step.alternatives:
-            _check_runnable(sid, "alternative", alt, step.checks, setup=step.setup)
+            _check_runnable(sid, "alternative", alt, step.checks, setup=step.setup, lang=step.lang)
         with _in_dir_with({}):
-            if run(step.starter, step.checks, setup=step.setup)["ok"]:
+            if run(step.starter, step.checks, setup=step.setup, lang=step.lang)["ok"]:
                 _fail(sid, "starter already passes its checks")
     else:
         _fail(getattr(step, "id", "?"), f"unknown step type {type(step).__name__}")
@@ -355,9 +395,9 @@ def _validate_step(step):
 def _validate_lab(lab):
     if len(lab.hints) > MAX_HINTS:
         _fail(lab.id, f"at most {MAX_HINTS} hints")
-    _check_runnable(lab.id, "solution", lab.solution, lab.checks, files=lab.files)
+    _check_runnable(lab.id, "solution", lab.solution, lab.checks, files=lab.files, lang=lab.lang)
     with _in_dir_with(lab.files):
-        if run(lab.starter, lab.checks)["ok"]:
+        if run(lab.starter, lab.checks, lang=lab.lang)["ok"]:
             _fail(lab.id, "starter already passes its checks")
 
 

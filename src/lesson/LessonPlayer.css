@@ -33,7 +33,7 @@
 .result__trace { margin: 0; font: 14px/1.4 var(--mono); white-space: pre-wrap; color: var(--ink); }
 .result__checks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 15px; }
 .result__checks li { display: flex; flex-direction: column; }
-.result__checks span { font-family: var(--mono); font-size: 14px; color: var(--muted); }
+.result__checks span { font-family: var(--mono); font-size: 14px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .primary:disabled { opacity: 0.6; cursor: progress; }
 @media (prefers-reduced-motion: reduce) { .player__bar span { transition: none; } }
 

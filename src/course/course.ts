@@ -1,7 +1,9 @@
 // Shape of public/course.json, produced by the Python content pipeline (content/pfpp/build.py).
 // Ids are permanent: progress is stored against them.
 
-export type ExplainStep = { id: string; type: 'explain'; body: string; example?: string; example_output?: string }
+/** What a step's code is written in. Left out for Python. */
+export type Lang = 'python' | 'shell'
+export type ExplainStep = { id: string; type: 'explain'; lang?: Lang; body: string; example?: string; example_output?: string }
 /** Worked out by the pipeline (content/pfpp/holds.py and pieces.py) by running the question's own code. */
 export type Explained = {
   /** what every variable holds; more is anything else to know, such as that a loop sets it again */
@@ -12,6 +14,7 @@ export type Explained = {
 }
 /** What a question shows besides itself, so nothing it relies on is hidden. */
 type Shown = Explained & {
+  lang?: Lang
   /** the Python rules it relies on; trusted HTML from our own content pipeline */
   note?: string
   /** starting values, files and sample data, by label */
@@ -41,6 +44,7 @@ export type Step = ExplainStep | TapFillStep | ReorderStep | PredictStep | SpotB
 
 export type Lesson = { id: string; title: string; minutes: number; steps: Step[] }
 export type Lab = Explained & {
+  lang?: Lang
   id: string; title: string; prompt: string; files: Record<string, string>
   starter: string; solution: string; checks: string; hints: string[]
 }

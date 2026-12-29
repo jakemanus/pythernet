@@ -15,6 +15,7 @@ import types
 import warnings
 
 from pfpp.harness import fresh_simulators
+from pfpp.shellwords import shell_names
 
 REC = "__holds__"
 MAX_VALUE = 90
@@ -384,6 +385,8 @@ def question_names(step):
     answer = step.options[step.answer].strip() if kind == "predict" else None
     codes = question_code(step)
     code = codes[0]
+    if step.lang == "shell":
+        return HEADINGS.get(kind, "What each name holds"), *shell_names(codes + ([step.solution] if kind in ("code", "lab") else []), setup, step.holds, answer)
     if kind in ("code", "lab"):
         # the checks call the learner's functions, which shows what goes into them
         first, done = watch(code, setup, step.checks), watch(step.solution, setup, step.checks)

@@ -204,7 +204,7 @@ function Code({ step, lessonId, runner, record, onNext, last, finishLabel, now, 
   const check = async () => {
     setRunning(true)
     try {
-      const r = await runner.run({ code: latestCode.current, checks: step.checks, setup: step.setup ?? '' })
+      const r = await runner.run({ code: latestCode.current, checks: step.checks, setup: step.setup ?? '', lang: step.lang })
       setResult(r)
       await record({
         id: newId(), at: now(), type: 'step_answered', lessonId, stepId: step.id, kind: 'code', correct: r.ok, firstTry: firstTry && tries === 0,
@@ -223,7 +223,7 @@ function Code({ step, lessonId, runner, record, onNext, last, finishLabel, now, 
     <>
       <div className="prose" dangerouslySetInnerHTML={{ __html: step.prompt }} />
       <Given step={step} />
-      <CodeEditor initial={step.starter} onChange={changed} onRun={() => !running && !passed && void check()} label="Your code" />
+      <CodeEditor initial={step.starter} onChange={changed} onRun={() => !running && !passed && void check()} label="Your code" lang={step.lang} />
       {!passed && (hintsShown > 0 || answerShown) && (
         <div className="help">
           {hintsShown > 0 && (

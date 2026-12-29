@@ -110,7 +110,9 @@ export function progress(course: CourseOutline, events: ProgressEvent[]): Progre
     const labs = unit.labs ?? []
     const empty = unit.lessons.length === 0 && labs.length === 0
     const done = !empty && unit.lessons.every((l) => completedLessons.has(l.id)) && labs.every((l) => labsDone.has(l.id))
-    const status: UnitStatus = done ? 'done' : previousDone && !empty ? 'current' : 'locked'
+    // A unit you've started stays open, even when the course later gains a unit below it.
+    const begun = unit.lessons.some((l) => completedLessons.has(l.id)) || labs.some((l) => labsDone.has(l.id))
+    const status: UnitStatus = done ? 'done' : (previousDone && !empty) || begun ? 'current' : 'locked'
     units[unit.id] = status
     if (status === 'current') {
       const lesson = unit.lessons.find((l) => !completedLessons.has(l.id))

@@ -17,8 +17,8 @@ pyodide.then(
 )
 
 self.onmessage = async (e: MessageEvent<RunRequest>) => {
-  const { id, code, checks, setup, files, harness } = e.data
+  const { id, code, checks, setup, files, lang, harness } = e.data
   core ??= createPythonCore(() => pyodide, harness)
-  const result = await (await core).run(code, checks, setup, files)
+  const result = await (await core).run(code, checks, setup, files, lang)
   post({ type: 'result', id, result })
 }

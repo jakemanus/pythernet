@@ -38,7 +38,7 @@ export function LabPlayer({ lab, runner, record, onDone, onExit, clock = () => n
   const runChecks = async () => {
     setRunning(true)
     try {
-      const r = await runner.run({ code: latestCode.current, checks: lab.checks, files: lab.files })
+      const r = await runner.run({ code: latestCode.current, checks: lab.checks, files: lab.files, lang: lab.lang })
       setResult(r)
       setTries((t) => t + 1)
       if (r.ok) {
@@ -83,6 +83,7 @@ export function LabPlayer({ lab, runner, record, onDone, onExit, clock = () => n
           onChange={(text) => (latestCode.current = text)}
           onRun={() => !running && !cleared && void runChecks()}
           label="Your code"
+          lang={lab.lang}
         />
         {!cleared && (hintsShown > 0 || answerShown) && (
           <div className="help">

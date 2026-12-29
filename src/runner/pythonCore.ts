@@ -1,9 +1,9 @@
 // Runs the content harness (content/pfpp/harness.py) inside Pyodide. Used by the worker and by tests.
 import type { PyodideAPI } from 'pyodide'
-import type { RunResult } from './protocol'
+import type { RunInput, RunResult } from './protocol'
 
 export type PythonCore = {
-  run(code: string, checks: string, setup?: string, files?: Record<string, string>): Promise<RunResult>
+  run(code: string, checks: string, setup?: string, files?: Record<string, string>, lang?: RunInput['lang']): Promise<RunResult>
 }
 
 export async function createPythonCore(load: () => Promise<PyodideAPI>, harness: string): Promise<PythonCore> {
@@ -25,14 +25,14 @@ def _enter(files):
 _enter
 `)
   return {
-    async run(code, checks, setup = '', files = {}) {
+    async run(code, checks, setup = '', files = {}, lang = 'python') {
       const pyFiles = py.toPy(files)
       try {
         enter(pyFiles)
       } finally {
         pyFiles.destroy?.()
       }
-      const result = runFn(code, checks, setup)
+      const result = runFn(code, checks, setup, lang)
       try {
         return JSON.parse(toJson(result)) as RunResult
       } finally {

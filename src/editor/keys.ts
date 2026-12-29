@@ -5,9 +5,13 @@ import { python } from '@codemirror/lang-python'
 import { indentOnInput, indentUnit } from '@codemirror/language'
 import { EditorState, type ChangeSpec, type Extension, type Transaction } from '@codemirror/state'
 import { keymap } from '@codemirror/view'
+import type { Lang } from '../course/course'
 
 /** The key bar above the phone keyboard, in order (spec #12; \ and + are for regex, #23). */
 export const KEYS = ['Tab', ':', '(', ')', '[', ']', '{', '}', '"', '.', '_', '=', '\\', '+', '#', 'Undo'] as const
+
+/** The same bar for shell commands: pipes, quotes and dollars are the ones a phone buries. */
+export const SHELL_KEYS = ['|', '-', "'", '"', '$', '{', '}', '(', ')', '>', '&', ';', '*', '/', '\\', '=', 'Undo'] as const
 
 const INDENT = '    '
 
@@ -22,10 +26,10 @@ const plainQuotes = EditorState.transactionFilter.of((tr) => {
   return changes.length ? [tr, { changes, sequential: true }] : tr
 })
 
-/** Everything except the view: Python, 4-space indents, auto-indent after a colon, auto-close brackets, undo. */
-export function editorExtensions(): Extension[] {
+/** Everything except the view: Python (shell commands are left plain), 4-space indents, auto-indent after a colon, auto-close brackets, undo. */
+export function editorExtensions(lang: Lang = 'python'): Extension[] {
   return [
-    python(),
+    ...(lang === 'python' ? [python()] : []),
     indentUnit.of(INDENT),
     indentOnInput(),
     history(),

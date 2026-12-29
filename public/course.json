@@ -1,6 +1,6 @@
 {
  "version": 1,
- "harness": "\"\"\"Run learner code, then its checks, and report what happened.\n\nThis file has no imports outside the standard library so the app can load\nthe very same source into Pyodide. Keep it that way.\n\"\"\"\nimport ast\nimport contextlib\nimport io\nimport sys\nimport traceback\nimport types\n\nLEARNER_FILE = \"<your code>\"\n\n\n\ndef _calls(node):\n    return isinstance(node, ast.Call)\n\n\ndef _calls_method(name):\n    return lambda n: _calls(n) and isinstance(n.func, ast.Attribute) and n.func.attr == name\n\n\n# Ways to write something, by the name learners see, and how to spot each one in parsed code.\nSTYLES = {\n    \"an f-string\": lambda n: isinstance(n, ast.JoinedStr),\n    \"a list comprehension\": lambda n: isinstance(n, ast.ListComp),\n    \"a dict comprehension\": lambda n: isinstance(n, ast.DictComp),\n    \"a for loop\": lambda n: isinstance(n, ast.For),\n    \"an if statement\": lambda n: isinstance(n, ast.If),\n    \"a conditional expression\": lambda n: isinstance(n, ast.IfExp),\n    \"try / except\": lambda n: isinstance(n, ast.Try),\n    \"a with block\": lambda n: isinstance(n, ast.With),\n    \"chained methods\": lambda n: (\n        _calls(n) and isinstance(n.func, ast.Attribute) and _calls(n.func.value) and isinstance(n.func.value.func, ast.Attribute)\n    ),\n    \"unpacking\": lambda n: isinstance(n, ast.Assign) and any(isinstance(t, (ast.Tuple, ast.List)) for t in n.targets),\n    \".format()\": _calls_method(\"format\"),\n    \".get()\": _calls_method(\"get\"),\n    \".isdigit()\": _calls_method(\"isdigit\"),\n    \"Counter()\": lambda n: _calls(n) and getattr(n.func, \"id\", getattr(n.func, \"attr\", None)) == \"Counter\",\n}\n\n\ndef _style_results(code, uses, avoids):\n    \"\"\"Check how code is written, not what it does. Comments and strings don't count.\"\"\"\n    nodes = list(ast.walk(ast.parse(code)))\n    results = []\n    for style in uses:\n        found = any(STYLES[style](n) for n in nodes)\n        results.append({\"name\": f\"Uses {style}\", \"passed\": found, \"got\": style if found else \"none in your code\", \"expected\": style})\n    for style in avoids:\n        line = min((n.lineno for n in nodes if STYLES[style](n)), default=None)\n        got = \"none\" if line is None else f\"{style} on line {line}\"\n        results.append({\"name\": f\"Doesn't use {style}\", \"passed\": line is None, \"got\": got, \"expected\": \"none\"})\n    return results\n\n\ndef _traceback(exc, sources):\n    \"\"\"A normal Python traceback, minus this harness's own frames.\"\"\"\n    frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename in sources]\n    out = []\n    if frames:\n        out.append(\"Traceback (most recent call last):\")\n        for f in frames:\n            out.append(f'  File \"{f.filename}\", line {f.lineno}, in {f.name}')\n            lines = sources[f.filename].splitlines()\n            if f.lineno and 0 < f.lineno <= len(lines):\n                out.append(\"    \" + lines[f.lineno - 1].strip())\n    out.append(\"\".join(traceback.format_exception_only(type(exc), exc)).rstrip())\n    return \"\\n\".join(out)\n\n\ndef _describe_error(exc, sources):\n    line = None\n    for frame in traceback.extract_tb(exc.__traceback__):\n        if frame.filename == LEARNER_FILE:\n            line = frame.lineno\n    if isinstance(exc, SyntaxError) and exc.filename == LEARNER_FILE:\n        line = exc.lineno\n    return {\n        \"type\": type(exc).__name__,\n        \"message\": str(exc),\n        \"line\": line,\n        \"traceback\": _traceback(exc, sources),\n    }\n\n\n_SIMULATED = {}  # module name -> compiled source\n\n\ndef simulate(modules):\n    \"\"\"Stand-ins for libraries that need a network (name -> Python source), importable by learner code.\"\"\"\n    for name, source in modules.items():\n        _SIMULATED[name] = compile(source, f\"<{name}>\", \"exec\")\n\n\ndef fresh_simulators():\n    \"\"\"Put every simulated module back to its starting state, so no run sees what the last one changed.\"\"\"\n    for name, compiled in _SIMULATED.items():\n        module = types.ModuleType(name)\n        sys.modules[name] = module\n        exec(compiled, module.__dict__)\n\n\ndef run(code, checks, setup=\"\"):\n    \"\"\"Execute setup, then code, then checks. Never raises.\n\n    Returns {\"ok\", \"stdout\", \"error\", \"checks\": [{\"name\", \"passed\", \"got\", \"expected\"}]}.\n    \"\"\"\n    results = []\n    fresh_simulators()\n\n    def check(name, got, expected):\n        results.append({\"name\": name, \"passed\": got == expected, \"got\": repr(got), \"expected\": repr(expected)})\n\n    def check_style(uses=(), avoids=()):\n        results.extend(_style_results(code, uses, avoids))\n\n    namespace = {\"__name__\": \"__learner__\", \"check\": check}\n    out = io.StringIO()\n    error = None\n    with contextlib.redirect_stdout(out):\n        try:\n            if setup:\n                exec(compile(setup, \"<setup>\", \"exec\"), namespace)\n            exec(compile(code, LEARNER_FILE, \"exec\"), namespace)\n            if checks:\n                namespace[\"check_style\"] = check_style\n                exec(compile(checks, \"<checks>\", \"exec\"), namespace)\n        except BaseException as exc:  # learner code can raise anything, including SystemExit\n            if isinstance(exc, KeyboardInterrupt):\n                raise\n            error = _describe_error(exc, {\"<setup>\": setup, LEARNER_FILE: code, \"<checks>\": checks})\n            if _came_from_learner(exc):\n                results = []  # checks never ran against working code\n    ok = error is None and all(r[\"passed\"] for r in results)\n    return {\"ok\": ok, \"stdout\": out.getvalue(), \"error\": error, \"checks\": results}\n\n\ndef _came_from_learner(exc):\n    if isinstance(exc, SyntaxError):\n        return exc.filename == LEARNER_FILE\n    return any(f.filename == LEARNER_FILE for f in traceback.extract_tb(exc.__traceback__))\n\n\nif __name__ == \"__main__\":  # tiny manual smoke test\n    print(run(sys.argv[1] if len(sys.argv) > 1 else \"x = 1\", \"\"))\n\n\nsimulate({'netmiko': '\"\"\"A pretend Netmiko, so lessons can log in to devices from a phone with no network.\\n\\nIt copies the small part of the real library the course teaches: same names, same arguments, same\\nexceptions. Behind it is a tiny Arista-style fabric. Every run starts from a fresh fabric, and config\\nchanges last until the run ends. Standard library only: this file also runs in the browser\\'s Python.\\n\"\"\"\\nimport re\\n\\nUSERNAME = \"netops\"\\nPASSWORD = \"lab123\"\\n\\n\\nclass NetmikoTimeoutException(Exception):\\n    \"\"\"The device didn\\'t answer.\"\"\"\\n\\n\\nclass NetmikoAuthenticationException(Exception):\\n    \"\"\"The device answered but refused the login.\"\"\"\\n\\n\\nclass ReadTimeout(Exception):\\n    \"\"\"The device took too long to answer a command.\"\"\"\\n\\n\\nNetMikoTimeoutException = NetmikoTimeoutException  # the older spellings still work in the real library\\nNetMikoAuthenticationException = NetmikoAuthenticationException\\n\\n_PLATFORMS = (\"arista_eos\", \"cisco_ios\", \"cisco_nxos\", \"cisco_xe\", \"cisco_xr\", \"juniper_junos\", \"nokia_srl\")\\n_GLOBAL = (\"hostname \", \"ntp \", \"logging \", \"snmp-server \", \"ip name-server \", \"username \")\\n_BLOCK = (\"interface \", \"vlan \", \"router bgp \")\\n_ONE_VALUE = (\"description\", \"mtu\", \"speed\")  # setting these again replaces the old line\\n\\n\\nclass _Device:\\n    def __init__(self, name, ip, version, config, down=(), peers=\"\", login=PASSWORD, reachable=True):\\n        self.name, self.ip, self.version, self.down = name, ip, version, down\\n        self.peers, self.login, self.reachable = peers, login, reachable\\n        self.blocks = {}  # \"\" holds the global lines; the others are interface, vlan and router blocks\\n        self.configure(config.splitlines())\\n        self.startup = self.running()\\n\\n    def running(self):\\n        out = [line for line in self.blocks.get(\"\", [])]\\n        for head, lines in self.blocks.items():\\n            if head:\\n                out += [\"!\", head] + [\"   \" + line for line in lines]\\n        return \"\\\\n\".join(out)\\n\\n    def configure(self, lines):\\n        \"\"\"Apply config lines. Returns the lines the device rejected.\"\"\"\\n        block, rejected = \"\", []\\n        for raw in lines:\\n            line = raw.strip()\\n            bare = line[3:] if line.startswith(\"no \") else line\\n            if not line or line == \"!\":\\n                continue\\n            if line in (\"exit\", \"end\"):\\n                block = \"\"\\n            elif line.startswith(_BLOCK):\\n                block = line\\n                self.blocks.setdefault(block, [])\\n            elif bare.startswith(_GLOBAL):\\n                block = \"\"\\n                self._set(\"\", line, bare)\\n            elif block:\\n                self._set(block, line, bare)\\n            else:\\n                rejected.append(line)\\n        return rejected\\n\\n    def _set(self, block, line, bare):\\n        lines = self.blocks.setdefault(block, [])\\n        if line != bare:  # \"no ...\" removes the line it names\\n            lines[:] = [have for have in lines if not (have + \" \").startswith(bare + \" \")]\\n            return\\n        key = line.split()[0]\\n        for i, have in enumerate(lines):\\n            if have == line or (key in _ONE_VALUE and have.split()[0] == key):\\n                lines[i] = line\\n                return\\n        lines.append(line)\\n\\n    def interfaces_status(self):\\n        rows = [f\"{\\'Port\\':<11}{\\'Name\\':<18}{\\'Status\\':<13}{\\'Vlan\\':<9}{\\'Duplex\\':<7}{\\'Speed\\':<7}Type\"]\\n        for head, lines in self.blocks.items():\\n            if not head.startswith(\"interface Ethernet\"):\\n                continue\\n            port = \"Et\" + head.split(\"Ethernet\")[1]\\n            name = next((l.split(None, 1)[1] for l in lines if l.startswith(\"description \")), \"\")\\n            vlan = next((l.split()[-1] for l in lines if l.startswith(\"switchport access vlan \")), \"routed\")\\n            status = \"disabled\" if \"shutdown\" in lines else \"notconnect\" if port in self.down else \"connected\"\\n            rows.append(f\"{port:<11}{name:<18}{status:<13}{vlan:<9}{\\'full\\':<7}{\\'100G\\':<7}100GBASE-SR4\")\\n        return \"\\\\n\".join(rows)\\n\\n    def section(self, word):\\n        \"\"\"Like `| section word`: matching global lines, and whole blocks that mention the word.\"\"\"\\n        out = [line for line in self.blocks.get(\"\", []) if word in line]\\n        for head, lines in self.blocks.items():\\n            if head and word in \"\\\\n\".join([head] + lines):\\n                out += [head] + [\"   \" + line for line in lines]\\n        return \"\\\\n\".join(out)\\n\\n    def show(self, command):\\n        command = \" \".join(command.split())\\n        if command == \"show version\":\\n            return (\\n                \"Arista DCS-7050SX3-48YC8\\\\n\"\\n                f\"Serial number: JPE{sum(map(ord, self.name)) * 7919 % 10**8:08d}\\\\n\"\\n                f\"Software image version: {self.version}\\\\n\"\\n                \"Architecture: x86_64\\\\n\"\\n                \"Uptime: 12 weeks, 3 days, 4 hours and 10 minutes\"\\n            )\\n        if command == \"show hostname\":\\n            return f\"Hostname: {self.name}\\\\nFQDN:     {self.name}.lab.example\"\\n        if command == \"show interfaces status\":\\n            return self.interfaces_status()\\n        if command == \"show ip bgp summary\":\\n            return self.peers\\n        if command in (\"show running-config\", \"show run\"):\\n            return self.running()\\n        if command == \"show startup-config\":\\n            return self.startup\\n        m = re.fullmatch(r\"show run(?:ning-config)? \\\\| (include|section) (.+)\", command)\\n        if m and m.group(1) == \"include\":\\n            return \"\\\\n\".join(line for line in self.running().splitlines() if m.group(2) in line)\\n        if m:\\n            return self.section(m.group(2))\\n        return \"% Invalid input\"\\n\\n\\ndef _leaf(name, ip, version, asn, uplink_mtus, access, ntp, down=(), **kw):\\n    n = int(name[-1])\\n    config = [f\"hostname {name}\"] + [f\"ntp server {s}\" for s in ntp]\\n    for i, mtu in enumerate(uplink_mtus, 1):\\n        config += [f\"interface Ethernet{i}\", f\"description spine{i}-uplink\"] + ([f\"mtu {mtu}\"] if mtu else [])\\n    for i, (desc, vlan) in enumerate(access, len(uplink_mtus) + 1):\\n        config += [f\"interface Ethernet{i}\", f\"description {desc}\", f\"switchport access vlan {vlan}\"]\\n    config += [f\"router bgp {asn}\"] + [f\"neighbor 10.0.{s}.{n * 2} remote-as 65001\" for s in (1, 2)]\\n    peers = \"\\\\n\".join(\\n        [\"BGP summary information for VRF default\", f\"Router identifier {ip}, local AS number {asn}\",\\n         f\"{\\'Neighbor\\':<11}{\\'V\\':<3}{\\'AS\\':<7}{\\'MsgRcvd\\':<9}{\\'MsgSent\\':<9}{\\'InQ\\':<5}{\\'OutQ\\':<6}{\\'Up/Down\\':<9}{\\'State\\':<8}{\\'PfxRcd\\':<8}PfxAcc\"]\\n        + [f\"10.0.{s}.{n * 2:<4}{4:<3}{65001:<7}{8123:<9}{8101:<9}{0:<5}{0:<6}{\\'5d03h\\':<9}\"\\n           + (f\"{\\'Estab\\':<8}{42:<8}42\" if f\"Et{s}\" not in down else \"Active\") for s in (1, 2)]\\n    )\\n    return _Device(name, ip, version, \"\\\\n\".join(config), down=down, peers=peers, **kw)\\n\\n\\n_FABRIC = [\\n    _leaf(\"leaf1\", \"10.0.0.11\", \"4.32.1F\", 65101, (9214, None), ((\"server-a\", 10), (\"server-b\", 10)), (\"10.9.9.1\",), down=(\"Et4\",)),\\n    _leaf(\"leaf2\", \"10.0.0.12\", \"4.30.5M\", 65102, (1500, 9214), ((\"server-c\", 20), (\"printer\", 30)), (), down=(\"Et2\",)),\\n    _leaf(\"leaf3\", \"10.0.0.13\", \"4.32.1F\", 65103, (9214, 9214), ((\"server-d\", 20),), (\"10.9.9.1\",), reachable=False),\\n    _leaf(\"leaf4\", \"10.0.0.14\", \"4.32.1F\", 65104, (9214, 9214), ((\"server-e\", 20),), (\"10.9.9.1\",), login=\"something-else\"),\\n]\\n_BY_HOST = {key: d for d in _FABRIC for key in (d.name, d.ip)}\\n\\n\\nclass _Connection:\\n    def __init__(self, device, host, device_type):\\n        self._device, self.host, self.device_type = device, host, device_type\\n\\n    def _live(self):\\n        if self._device is None:\\n            raise OSError(\"Attempt to write data, but there is no active channel.\")\\n        return self._device\\n\\n    def find_prompt(self):\\n        return self._live().name + \"#\"\\n\\n    def send_command(self, command_string, **options):\\n        if options.get(\"use_textfsm\") or options.get(\"use_ttp\") or options.get(\"use_genie\"):\\n            raise NotImplementedError(\"The practice devices can\\'t parse output for you. On a real network this works.\")\\n        return self._live().show(command_string)\\n\\n    def send_config_set(self, config_commands=None, **options):\\n        device = self._live()\\n        lines = [config_commands] if isinstance(config_commands, str) else list(config_commands or [])\\n        rejected = device.configure(lines)\\n        out = [\"configure terminal\"]\\n        for line in lines:\\n            out.append(f\"{device.name}(config)#{line}\")\\n            if line.strip() in rejected:\\n                out.append(\"% Invalid input\")\\n        return \"\\\\n\".join(out + [f\"{device.name}(config)#end\", f\"{device.name}#\"])\\n\\n    def save_config(self, *args, **options):\\n        device = self._live()\\n        device.startup = device.running()\\n        return \"Copy completed successfully.\"\\n\\n    def disconnect(self):\\n        self._device = None\\n\\n    def __enter__(self):\\n        return self\\n\\n    def __exit__(self, *exc):\\n        self.disconnect()\\n\\n\\ndef ConnectHandler(*, device_type, host=\"\", ip=\"\", username=\"\", password=\"\", **options):\\n    \"\"\"Log in to one of the practice devices.\"\"\"\\n    if device_type not in _PLATFORMS:\\n        raise ValueError(\"Unsupported \\'device_type\\' currently supported platforms are: \\\\n\" + \"\\\\n\".join(_PLATFORMS))\\n    target = host or ip\\n    device = _BY_HOST.get(target)\\n    if device is None or not device.reachable:\\n        raise NetmikoTimeoutException(\\n            f\"TCP connection to device failed.\\\\n\\\\nDevice settings: {device_type} {target}:22\")\\n    if username != USERNAME or password != device.login:\\n        raise NetmikoAuthenticationException(\\n            f\"Authentication to device failed.\\\\n\\\\nDevice settings: {device_type} {target}:22\")\\n    return _Connection(device, target, device_type)\\n', 'requests': '\"\"\"A pretend `requests`, so lessons can call network APIs from a phone with no network.\\n\\nIt copies the small part of the real library the course teaches: same names, same arguments, same\\nexceptions. Behind it are three pretend services: a network controller with paged JSON, Arista eAPI on\\nthe leaves, and RESTCONF on core1. Every run starts fresh, and changes last until the run ends.\\nStandard library only: this file also runs in the browser\\'s Python.\\n\"\"\"\\nimport json as _json\\nimport types as _types\\nfrom urllib.parse import parse_qs as _parse_qs\\nfrom urllib.parse import urlencode as _urlencode\\nfrom urllib.parse import urlsplit as _urlsplit\\n\\nTOKEN = \"lab-token\"\\nLOGIN = (\"netops\", \"lab123\")\\n\\n\\nclass RequestException(OSError):\\n    \"\"\"Anything that goes wrong in a request.\"\"\"\\n\\n    def __init__(self, *args, response=None):\\n        super().__init__(*args)\\n        self.response = response\\n\\n\\nclass HTTPError(RequestException):\\n    \"\"\"raise_for_status() found a 4xx or 5xx answer.\"\"\"\\n\\n\\nclass ConnectionError(RequestException):\\n    \"\"\"No connection could be made.\"\"\"\\n\\n\\nclass Timeout(RequestException):\\n    \"\"\"No answer in time.\"\"\"\\n\\n\\nclass ConnectTimeout(ConnectionError, Timeout):\\n    \"\"\"No connection in time.\"\"\"\\n\\n\\nclass ReadTimeout(Timeout):\\n    \"\"\"Connected, but no answer in time.\"\"\"\\n\\n\\nclass JSONDecodeError(RequestException, ValueError):\\n    \"\"\"The answer isn\\'t JSON.\"\"\"\\n\\n\\nexceptions = _types.SimpleNamespace(\\n    RequestException=RequestException, HTTPError=HTTPError, ConnectionError=ConnectionError, Timeout=Timeout,\\n    ConnectTimeout=ConnectTimeout, ReadTimeout=ReadTimeout, JSONDecodeError=JSONDecodeError,\\n)\\n\\n_REASONS = {200: \"OK\", 204: \"No Content\", 400: \"Bad Request\", 401: \"Unauthorized\", 404: \"Not Found\", 405: \"Method Not Allowed\",\\n            415: \"Unsupported Media Type\", 503: \"Service Unavailable\"}\\n\\n\\nclass Response:\\n    def __init__(self, status_code, body, url, content_type=\"application/json\"):\\n        self.status_code, self.url = status_code, url\\n        self.reason = _REASONS[status_code]\\n        self.text = body if isinstance(body, str) else _json.dumps(body)\\n        self.headers = {\"Content-Type\": content_type}\\n\\n    @property\\n    def ok(self):\\n        return self.status_code < 400\\n\\n    def json(self):\\n        try:\\n            return _json.loads(self.text)\\n        except ValueError as exc:\\n            raise JSONDecodeError(str(exc), response=self) from None\\n\\n    def raise_for_status(self):\\n        if not self.ok:\\n            kind = \"Client\" if self.status_code < 500 else \"Server\"\\n            raise HTTPError(f\"{self.status_code} {kind} Error: {self.reason} for url: {self.url}\", response=self)\\n\\n    def __repr__(self):\\n        return f\"<Response [{self.status_code}]>\"\\n\\n\\n# ------------------------------------------------------------------ the pretend network\\ndef _device(name, role, site, status, mgmt_ip):\\n    return {\"name\": name, \"role\": role, \"site\": site, \"status\": status, \"mgmt_ip\": mgmt_ip, \"os_version\": \"4.32.1F\"}\\n\\n\\n_DEVICES = [\\n    _device(\"spine1\", \"spine\", \"dc1\", \"active\", \"10.0.0.1\"),\\n    _device(\"leaf1\", \"leaf\", \"dc1\", \"active\", \"10.0.0.11\"),\\n    _device(\"leaf2\", \"leaf\", \"dc1\", \"active\", \"10.0.0.12\"),\\n    _device(\"leaf3\", \"leaf\", \"dc1\", \"active\", \"10.0.0.13\"),\\n    _device(\"leaf4\", \"leaf\", \"dc2\", \"planned\", None),\\n    _device(\"oob1\", \"oob\", \"dc2\", \"active\", \"10.2.0.5\"),\\n    _device(\"spine2\", \"spine\", \"dc2\", \"active\", \"10.2.0.1\"),\\n]\\n_EAPI = {\\n    \"leaf1\": {\"version\": \"4.32.1F\", \"ports\": {\"Ethernet1\": (\"spine1-uplink\", \"connected\"), \"Ethernet2\": (\"spine2-uplink\", \"connected\"),\\n                                              \"Ethernet3\": (\"server-a\", \"connected\"), \"Ethernet4\": (\"server-b\", \"notconnect\")}},\\n    \"leaf2\": {\"version\": \"4.30.5M\", \"ports\": {\"Ethernet1\": (\"spine1-uplink\", \"connected\"), \"Ethernet2\": (\"spine2-uplink\", \"notconnect\"),\\n                                              \"Ethernet3\": (\"server-c\", \"connected\"), \"Ethernet4\": (\"printer\", \"connected\")}},\\n}\\n_RESTCONF = {\\n    \"GigabitEthernet1\": {\"description\": \"to spine1\", \"enabled\": True},\\n    \"GigabitEthernet2\": {\"description\": \"\", \"enabled\": True},\\n    \"GigabitEthernet3\": {\"description\": \"old lab link\", \"enabled\": False},\\n}\\n\\n\\ndef _controller(method, url, parts, headers, auth, body):\\n    if parts.path == \"/api/status\":\\n        return Response(200, {\"status\": \"ok\", \"version\": \"2.4.1\", \"devices\": {\"total\": len(_DEVICES), \"active\": sum(d[\"status\"] == \"active\" for d in _DEVICES)}}, url)\\n    if parts.path == \"/api/reports\":\\n        return Response(503, {\"detail\": \"Reports are being rebuilt.\"}, url)\\n    if headers.get(\"authorization\") != f\"Token {TOKEN}\":\\n        return Response(401, {\"detail\": \"Authentication credentials were not provided or are wrong.\"}, url)\\n    if method != \"GET\":\\n        return Response(405, {\"detail\": f\"Method {method} not allowed.\"}, url)\\n    if parts.path == \"/api/devices\":\\n        query = {k: v[0] for k, v in _parse_qs(parts.query).items()}\\n        found = [d for d in _DEVICES if all(d[k] == query[k] for k in (\"name\", \"role\", \"site\", \"status\") if k in query)]\\n        limit, offset = int(query.get(\"limit\", 3)), int(query.get(\"offset\", 0))\\n        more = offset + limit < len(found)\\n        next_url = f\"https://{parts.netloc}{parts.path}?\" + _urlencode({**query, \"limit\": limit, \"offset\": offset + limit})\\n        return Response(200, {\"count\": len(found), \"next\": next_url if more else None, \"results\": found[offset:offset + limit]}, url)\\n    if parts.path.startswith(\"/api/devices/\"):\\n        for d in _DEVICES:\\n            if d[\"name\"] == parts.path.rsplit(\"/\", 1)[1]:\\n                return Response(200, d, url)\\n    return Response(404, {\"detail\": \"Not found.\"}, url)\\n\\n\\ndef _eapi(host, method, url, parts, headers, auth, body):\\n    if parts.path != \"/command-api\":\\n        return Response(404, \"Not found\", url, \"text/html\")\\n    if auth != LOGIN:\\n        return Response(401, \"Unauthorized\", url, \"text/html\")\\n    if method != \"POST\":\\n        return Response(405, \"Method not allowed\", url, \"text/html\")\\n    cmds = ((body or {}).get(\"params\") or {}).get(\"cmds\")\\n    if (body or {}).get(\"method\") != \"runCmds\" or not isinstance(cmds, list):\\n        return Response(200, {\"jsonrpc\": \"2.0\", \"id\": (body or {}).get(\"id\"), \"error\": {\"code\": -32600, \"message\": \"Invalid request\"}}, url)\\n    data, results = _EAPI[host], []\\n    for i, cmd in enumerate(cmds, 1):\\n        if cmd == \"show version\":\\n            results.append({\"modelName\": \"DCS-7050SX3-48YC8\", \"version\": data[\"version\"], \"architecture\": \"x86_64\"})\\n        elif cmd == \"show hostname\":\\n            results.append({\"hostname\": host, \"fqdn\": f\"{host}.lab.example\"})\\n        elif cmd == \"show interfaces status\":\\n            results.append({\"interfaceStatuses\": {p: {\"description\": d, \"linkStatus\": s} for p, (d, s) in data[\"ports\"].items()}})\\n        else:\\n            message = f\"CLI command {i} of {len(cmds)} \\'{cmd}\\' failed: invalid command\"\\n            return Response(200, {\"jsonrpc\": \"2.0\", \"id\": body.get(\"id\"), \"error\": {\"code\": 1002, \"message\": message}}, url)\\n    return Response(200, {\"jsonrpc\": \"2.0\", \"id\": body.get(\"id\"), \"result\": results}, url)\\n\\n\\ndef _restconf(method, url, parts, headers, auth, body):\\n    yang = \"application/yang-data+json\"\\n    if auth != LOGIN:\\n        return Response(401, {\"errors\": {\"error\": [{\"error-tag\": \"access-denied\"}]}}, url, yang)\\n    base = \"/restconf/data/ietf-interfaces:interfaces\"\\n    name = parts.path[len(base + \"/interface=\"):] if parts.path.startswith(base + \"/interface=\") else None\\n    if parts.path != base and name not in _RESTCONF:\\n        return Response(404, {\"errors\": {\"error\": [{\"error-tag\": \"invalid-value\"}]}}, url, yang)\\n\\n    def entry(n):\\n        return {\"name\": n, \"type\": \"iana-if-type:ethernetCsmacd\", **_RESTCONF[n]}\\n\\n    if method == \"GET\":\\n        if headers.get(\"accept\") != yang:  # without it, this device answers in XML\\n            return Response(200, \"<interfaces xmlns=\\'urn:ietf:params:xml:ns:yang:ietf-interfaces\\'/>\", url, \"application/yang-data+xml\")\\n        if name:\\n            return Response(200, {\"ietf-interfaces:interface\": entry(name)}, url, yang)\\n        return Response(200, {\"ietf-interfaces:interfaces\": {\"interface\": [entry(n) for n in _RESTCONF]}}, url, yang)\\n    if method == \"PATCH\" and name:\\n        if headers.get(\"content-type\") != yang:\\n            return Response(415, {\"errors\": {\"error\": [{\"error-tag\": \"invalid-value\"}]}}, url, yang)\\n        change = (body or {}).get(\"ietf-interfaces:interface\")\\n        if not isinstance(change, dict) or not set(change) <= {\"name\", \"type\", \"description\", \"enabled\"}:\\n            return Response(400, {\"errors\": {\"error\": [{\"error-tag\": \"malformed-message\"}]}}, url, yang)\\n        _RESTCONF[name].update({k: v for k, v in change.items() if k in (\"description\", \"enabled\")})\\n        return Response(204, \"\", url, yang)\\n    return Response(405, {\"errors\": {\"error\": [{\"error-tag\": \"operation-not-supported\"}]}}, url, yang)\\n\\n\\ndef request(method, url, params=None, json=None, headers=None, auth=None, timeout=None, **options):\\n    if params:\\n        url += (\"&\" if \"?\" in url else \"?\") + _urlencode(params)\\n    parts = _urlsplit(url)\\n    host = parts.hostname or \"\"\\n    if parts.scheme not in (\"http\", \"https\"):\\n        raise RequestException(f\"Invalid URL {url!r}: No scheme supplied. Perhaps you meant https://{url}?\")\\n    sent = {k.lower(): v for k, v in (headers or {}).items()}\\n    if json is not None:\\n        json = _json.loads(_json.dumps(json))  # what arrives is what JSON can carry\\n        sent.setdefault(\"content-type\", \"application/json\")\\n    call = (method.upper(), url, parts, sent, tuple(auth) if auth else None, json)\\n    if host == \"controller.lab.example\":\\n        return _controller(*call)\\n    if host in _EAPI:\\n        return _eapi(host, *call)\\n    if host == \"core1\":\\n        return _restconf(*call)\\n    if host == \"leaf3\":\\n        if timeout is None:\\n            raise RuntimeError(\"leaf3 never answers. With no timeout, a real script would wait here for a very long time. Add timeout=5.\")\\n        raise ConnectTimeout(f\"Connection to leaf3 timed out. (connect timeout={timeout})\")\\n    raise ConnectionError(f\"Failed to resolve \\'{host}\\'\")\\n\\n\\ndef get(url, params=None, **options):\\n    return request(\"GET\", url, params=params, **options)\\n\\n\\ndef post(url, data=None, json=None, **options):\\n    return request(\"POST\", url, json=json, **options)\\n\\n\\ndef put(url, data=None, **options):\\n    return request(\"PUT\", url, **options)\\n\\n\\ndef patch(url, data=None, **options):\\n    return request(\"PATCH\", url, **options)\\n\\n\\ndef delete(url, **options):\\n    return request(\"DELETE\", url, **options)\\n\\n\\nclass Session:\\n    \"\"\"Remembers headers and auth between requests.\"\"\"\\n\\n    def __init__(self):\\n        self.headers, self.auth = {}, None\\n\\n    def request(self, method, url, headers=None, auth=None, **options):\\n        return request(method, url, headers={**self.headers, **(headers or {})}, auth=auth or self.auth, **options)\\n\\n    def get(self, url, **options):\\n        return self.request(\"GET\", url, **options)\\n\\n    def post(self, url, **options):\\n        return self.request(\"POST\", url, **options)\\n\\n    def patch(self, url, **options):\\n        return self.request(\"PATCH\", url, **options)\\n\\n    def close(self):\\n        pass\\n\\n    def __enter__(self):\\n        return self\\n\\n    def __exit__(self, *exc):\\n        self.close()\\n'})\n",
+ "harness": "\"\"\"Run learner code, then its checks, and report what happened.\n\nThis file has no imports outside the standard library so the app can load\nthe very same source into Pyodide. Keep it that way.\n\"\"\"\nimport ast\nimport contextlib\nimport io\nimport sys\nimport traceback\nimport types\n\nLEARNER_FILE = \"<your code>\"\n\n\ndef _calls(node):\n    return isinstance(node, ast.Call)\n\n\ndef _calls_method(name):\n    return lambda n: _calls(n) and isinstance(n.func, ast.Attribute) and n.func.attr == name\n\n\n# Ways to write something, by the name learners see, and how to spot each one in parsed code.\nSTYLES = {\n    \"an f-string\": lambda n: isinstance(n, ast.JoinedStr),\n    \"a list comprehension\": lambda n: isinstance(n, ast.ListComp),\n    \"a dict comprehension\": lambda n: isinstance(n, ast.DictComp),\n    \"a for loop\": lambda n: isinstance(n, ast.For),\n    \"an if statement\": lambda n: isinstance(n, ast.If),\n    \"a conditional expression\": lambda n: isinstance(n, ast.IfExp),\n    \"try / except\": lambda n: isinstance(n, ast.Try),\n    \"a with block\": lambda n: isinstance(n, ast.With),\n    \"chained methods\": lambda n: (\n        _calls(n) and isinstance(n.func, ast.Attribute) and _calls(n.func.value) and isinstance(n.func.value.func, ast.Attribute)\n    ),\n    \"unpacking\": lambda n: isinstance(n, ast.Assign) and any(isinstance(t, (ast.Tuple, ast.List)) for t in n.targets),\n    \".format()\": _calls_method(\"format\"),\n    \".get()\": _calls_method(\"get\"),\n    \".isdigit()\": _calls_method(\"isdigit\"),\n    \"Counter()\": lambda n: _calls(n) and getattr(n.func, \"id\", getattr(n.func, \"attr\", None)) == \"Counter\",\n}\n\n\ndef _style_results(code, uses, avoids):\n    \"\"\"Check how code is written, not what it does. Comments and strings don't count.\"\"\"\n    nodes = list(ast.walk(ast.parse(code)))\n    results = []\n    for style in uses:\n        found = any(STYLES[style](n) for n in nodes)\n        results.append({\"name\": f\"Uses {style}\", \"passed\": found, \"got\": style if found else \"none in your code\", \"expected\": style})\n    for style in avoids:\n        line = min((n.lineno for n in nodes if STYLES[style](n)), default=None)\n        got = \"none\" if line is None else f\"{style} on line {line}\"\n        results.append({\"name\": f\"Doesn't use {style}\", \"passed\": line is None, \"got\": got, \"expected\": \"none\"})\n    return results\n\n\ndef _traceback(exc, sources):\n    \"\"\"A normal Python traceback, minus this harness's own frames.\"\"\"\n    frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename in sources]\n    out = []\n    if frames:\n        out.append(\"Traceback (most recent call last):\")\n        for f in frames:\n            out.append(f'  File \"{f.filename}\", line {f.lineno}, in {f.name}')\n            lines = sources[f.filename].splitlines()\n            if f.lineno and 0 < f.lineno <= len(lines):\n                out.append(\"    \" + lines[f.lineno - 1].strip())\n    out.append(\"\".join(traceback.format_exception_only(type(exc), exc)).rstrip())\n    return \"\\n\".join(out)\n\n\ndef _describe_error(exc, sources):\n    line = None\n    for frame in traceback.extract_tb(exc.__traceback__):\n        if frame.filename == LEARNER_FILE:\n            line = frame.lineno\n    if isinstance(exc, SyntaxError) and exc.filename == LEARNER_FILE:\n        line = exc.lineno\n    return {\n        \"type\": type(exc).__name__,\n        \"message\": str(exc),\n        \"line\": line,\n        \"traceback\": _traceback(exc, sources),\n    }\n\n\n_SIMULATED = {}  # module name -> compiled source\n\n\ndef simulate(modules):\n    \"\"\"Stand-ins for libraries that need a network (name -> Python source), importable by learner code.\"\"\"\n    for name, source in modules.items():\n        _SIMULATED[name] = compile(source, f\"<{name}>\", \"exec\")\n\n\ndef fresh_simulators():\n    \"\"\"Put every simulated module back to its starting state, so no run sees what the last one changed.\"\"\"\n    for name, compiled in _SIMULATED.items():\n        module = types.ModuleType(name)\n        sys.modules[name] = module\n        exec(compiled, module.__dict__)\n\n\n_SHELL = types.ModuleType(\"shell\")  # content/pfpp/shell.py, the practice Linux shell\n\n\ndef use_shell(source):\n    \"\"\"Load the practice shell, which runs steps written in shell commands instead of Python.\"\"\"\n    exec(compile(source, \"<shell>\", \"exec\"), _SHELL.__dict__)\n\n\ndef run_shell(code, namespace):\n    \"\"\"(what's on screen, exit code) of shell commands in the current folder. Setup can name ports in PORTS and LISTENING.\"\"\"\n    shell = _SHELL.Shell(open_ports=namespace.get(\"PORTS\", ()), listening=namespace.get(\"LISTENING\", ()))\n    return shell.run(code), shell.status\n\n\ndef _run_shell_step(code, checks, setup):\n    \"\"\"Like run, for commands. Checks see out (what they printed), status (the exit code) and again(), which runs\n    them once more after a check has changed the files, so an answer has to work rather than print the expected text.\"\"\"\n    results, error, text = [], None, \"\"\n\n    def plain(value):\n        return repr(value) if not isinstance(value, str) else \"\\n\" + value + \"\\n\" if \"\\n\" in value else value or \"(nothing)\"\n\n    def check(name, got, expected):\n        results.append({\"name\": name, \"passed\": got == expected, \"got\": plain(got), \"expected\": plain(expected)})\n\n    namespace = {\"__name__\": \"__learner__\", \"check\": check, \"again\": lambda: run_shell(code, namespace)[0].rstrip(\"\\n\")}\n    try:\n        exec(compile(setup, \"<setup>\", \"exec\"), namespace)\n        text, status = run_shell(code, namespace)\n        namespace.update(out=text.rstrip(\"\\n\"), status=status)\n        exec(compile(checks, \"<checks>\", \"exec\"), namespace)\n    except _SHELL.ShellError as exc:\n        error = {\"type\": \"Shell error\", \"message\": str(exc), \"line\": exc.line, \"traceback\": str(exc)}\n        results = []\n    except Exception as exc:\n        error = _describe_error(exc, {\"<setup>\": setup, \"<checks>\": checks})\n    return {\"ok\": error is None and all(r[\"passed\"] for r in results), \"stdout\": text, \"error\": error, \"checks\": results}\n\n\ndef run(code, checks, setup=\"\", lang=\"python\"):\n    \"\"\"Execute setup, then code, then checks. Never raises. With lang=\"shell\" the code is Linux commands.\n\n    Returns {\"ok\", \"stdout\", \"error\", \"checks\": [{\"name\", \"passed\", \"got\", \"expected\"}]}.\n    \"\"\"\n    if lang == \"shell\":\n        return _run_shell_step(code, checks, setup)\n    results = []\n    fresh_simulators()\n\n    def check(name, got, expected):\n        results.append({\"name\": name, \"passed\": got == expected, \"got\": repr(got), \"expected\": repr(expected)})\n\n    def check_style(uses=(), avoids=()):\n        results.extend(_style_results(code, uses, avoids))\n\n    namespace = {\"__name__\": \"__learner__\", \"check\": check}\n    out = io.StringIO()\n    error = None\n    with contextlib.redirect_stdout(out):\n        try:\n            if setup:\n                exec(compile(setup, \"<setup>\", \"exec\"), namespace)\n            exec(compile(code, LEARNER_FILE, \"exec\"), namespace)\n            if checks:\n                namespace[\"check_style\"] = check_style\n                exec(compile(checks, \"<checks>\", \"exec\"), namespace)\n        except BaseException as exc:  # learner code can raise anything, including SystemExit\n            if isinstance(exc, KeyboardInterrupt):\n                raise\n            error = _describe_error(exc, {\"<setup>\": setup, LEARNER_FILE: code, \"<checks>\": checks})\n            if _came_from_learner(exc):\n                results = []  # checks never ran against working code\n    ok = error is None and all(r[\"passed\"] for r in results)\n    return {\"ok\": ok, \"stdout\": out.getvalue(), \"error\": error, \"checks\": results}\n\n\ndef _came_from_learner(exc):\n    if isinstance(exc, SyntaxError):\n        return exc.filename == LEARNER_FILE\n    return any(f.filename == LEARNER_FILE for f in traceback.extract_tb(exc.__traceback__))\n\n\nif __name__ == \"__main__\":  # tiny manual smoke test\n    print(run(sys.argv[1] if len(sys.argv) > 1 else \"x = 1\", \"\"))\n\n\nsimulate({'netmiko': '\"\"\"A pretend Netmiko, so lessons can log in to devices from a phone with no network.\\n\\nIt copies the small part of the real library the course teaches: same names, same arguments, same\\nexceptions. Behind it is a tiny Arista-style fabric. Every run starts from a fresh fabric, and config\\nchanges last until the run ends. Standard library only: this file also runs in the browser\\'s Python.\\n\"\"\"\\nimport re\\n\\nUSERNAME = \"netops\"\\nPASSWORD = \"lab123\"\\n\\n\\nclass NetmikoTimeoutException(Exception):\\n    \"\"\"The device didn\\'t answer.\"\"\"\\n\\n\\nclass NetmikoAuthenticationException(Exception):\\n    \"\"\"The device answered but refused the login.\"\"\"\\n\\n\\nclass ReadTimeout(Exception):\\n    \"\"\"The device took too long to answer a command.\"\"\"\\n\\n\\nNetMikoTimeoutException = NetmikoTimeoutException  # the older spellings still work in the real library\\nNetMikoAuthenticationException = NetmikoAuthenticationException\\n\\n_PLATFORMS = (\"arista_eos\", \"cisco_ios\", \"cisco_nxos\", \"cisco_xe\", \"cisco_xr\", \"juniper_junos\", \"nokia_srl\")\\n_GLOBAL = (\"hostname \", \"ntp \", \"logging \", \"snmp-server \", \"ip name-server \", \"username \")\\n_BLOCK = (\"interface \", \"vlan \", \"router bgp \")\\n_ONE_VALUE = (\"description\", \"mtu\", \"speed\")  # setting these again replaces the old line\\n\\n\\nclass _Device:\\n    def __init__(self, name, ip, version, config, down=(), peers=\"\", login=PASSWORD, reachable=True):\\n        self.name, self.ip, self.version, self.down = name, ip, version, down\\n        self.peers, self.login, self.reachable = peers, login, reachable\\n        self.blocks = {}  # \"\" holds the global lines; the others are interface, vlan and router blocks\\n        self.configure(config.splitlines())\\n        self.startup = self.running()\\n\\n    def running(self):\\n        out = [line for line in self.blocks.get(\"\", [])]\\n        for head, lines in self.blocks.items():\\n            if head:\\n                out += [\"!\", head] + [\"   \" + line for line in lines]\\n        return \"\\\\n\".join(out)\\n\\n    def configure(self, lines):\\n        \"\"\"Apply config lines. Returns the lines the device rejected.\"\"\"\\n        block, rejected = \"\", []\\n        for raw in lines:\\n            line = raw.strip()\\n            bare = line[3:] if line.startswith(\"no \") else line\\n            if not line or line == \"!\":\\n                continue\\n            if line in (\"exit\", \"end\"):\\n                block = \"\"\\n            elif line.startswith(_BLOCK):\\n                block = line\\n                self.blocks.setdefault(block, [])\\n            elif bare.startswith(_GLOBAL):\\n                block = \"\"\\n                self._set(\"\", line, bare)\\n            elif block:\\n                self._set(block, line, bare)\\n            else:\\n                rejected.append(line)\\n        return rejected\\n\\n    def _set(self, block, line, bare):\\n        lines = self.blocks.setdefault(block, [])\\n        if line != bare:  # \"no ...\" removes the line it names\\n            lines[:] = [have for have in lines if not (have + \" \").startswith(bare + \" \")]\\n            return\\n        key = line.split()[0]\\n        for i, have in enumerate(lines):\\n            if have == line or (key in _ONE_VALUE and have.split()[0] == key):\\n                lines[i] = line\\n                return\\n        lines.append(line)\\n\\n    def interfaces_status(self):\\n        rows = [f\"{\\'Port\\':<11}{\\'Name\\':<18}{\\'Status\\':<13}{\\'Vlan\\':<9}{\\'Duplex\\':<7}{\\'Speed\\':<7}Type\"]\\n        for head, lines in self.blocks.items():\\n            if not head.startswith(\"interface Ethernet\"):\\n                continue\\n            port = \"Et\" + head.split(\"Ethernet\")[1]\\n            name = next((l.split(None, 1)[1] for l in lines if l.startswith(\"description \")), \"\")\\n            vlan = next((l.split()[-1] for l in lines if l.startswith(\"switchport access vlan \")), \"routed\")\\n            status = \"disabled\" if \"shutdown\" in lines else \"notconnect\" if port in self.down else \"connected\"\\n            rows.append(f\"{port:<11}{name:<18}{status:<13}{vlan:<9}{\\'full\\':<7}{\\'100G\\':<7}100GBASE-SR4\")\\n        return \"\\\\n\".join(rows)\\n\\n    def section(self, word):\\n        \"\"\"Like `| section word`: matching global lines, and whole blocks that mention the word.\"\"\"\\n        out = [line for line in self.blocks.get(\"\", []) if word in line]\\n        for head, lines in self.blocks.items():\\n            if head and word in \"\\\\n\".join([head] + lines):\\n                out += [head] + [\"   \" + line for line in lines]\\n        return \"\\\\n\".join(out)\\n\\n    def show(self, command):\\n        command = \" \".join(command.split())\\n        if command == \"show version\":\\n            return (\\n                \"Arista DCS-7050SX3-48YC8\\\\n\"\\n                f\"Serial number: JPE{sum(map(ord, self.name)) * 7919 % 10**8:08d}\\\\n\"\\n                f\"Software image version: {self.version}\\\\n\"\\n                \"Architecture: x86_64\\\\n\"\\n                \"Uptime: 12 weeks, 3 days, 4 hours and 10 minutes\"\\n            )\\n        if command == \"show hostname\":\\n            return f\"Hostname: {self.name}\\\\nFQDN:     {self.name}.lab.example\"\\n        if command == \"show interfaces status\":\\n            return self.interfaces_status()\\n        if command == \"show ip bgp summary\":\\n            return self.peers\\n        if command in (\"show running-config\", \"show run\"):\\n            return self.running()\\n        if command == \"show startup-config\":\\n            return self.startup\\n        m = re.fullmatch(r\"show run(?:ning-config)? \\\\| (include|section) (.+)\", command)\\n        if m and m.group(1) == \"include\":\\n            return \"\\\\n\".join(line for line in self.running().splitlines() if m.group(2) in line)\\n        if m:\\n            return self.section(m.group(2))\\n        return \"% Invalid input\"\\n\\n\\ndef _leaf(name, ip, version, asn, uplink_mtus, access, ntp, down=(), **kw):\\n    n = int(name[-1])\\n    config = [f\"hostname {name}\"] + [f\"ntp server {s}\" for s in ntp]\\n    for i, mtu in enumerate(uplink_mtus, 1):\\n        config += [f\"interface Ethernet{i}\", f\"description spine{i}-uplink\"] + ([f\"mtu {mtu}\"] if mtu else [])\\n    for i, (desc, vlan) in enumerate(access, len(uplink_mtus) + 1):\\n        config += [f\"interface Ethernet{i}\", f\"description {desc}\", f\"switchport access vlan {vlan}\"]\\n    config += [f\"router bgp {asn}\"] + [f\"neighbor 10.0.{s}.{n * 2} remote-as 65001\" for s in (1, 2)]\\n    peers = \"\\\\n\".join(\\n        [\"BGP summary information for VRF default\", f\"Router identifier {ip}, local AS number {asn}\",\\n         f\"{\\'Neighbor\\':<11}{\\'V\\':<3}{\\'AS\\':<7}{\\'MsgRcvd\\':<9}{\\'MsgSent\\':<9}{\\'InQ\\':<5}{\\'OutQ\\':<6}{\\'Up/Down\\':<9}{\\'State\\':<8}{\\'PfxRcd\\':<8}PfxAcc\"]\\n        + [f\"10.0.{s}.{n * 2:<4}{4:<3}{65001:<7}{8123:<9}{8101:<9}{0:<5}{0:<6}{\\'5d03h\\':<9}\"\\n           + (f\"{\\'Estab\\':<8}{42:<8}42\" if f\"Et{s}\" not in down else \"Active\") for s in (1, 2)]\\n    )\\n    return _Device(name, ip, version, \"\\\\n\".join(config), down=down, peers=peers, **kw)\\n\\n\\n_FABRIC = [\\n    _leaf(\"leaf1\", \"10.0.0.11\", \"4.32.1F\", 65101, (9214, None), ((\"server-a\", 10), (\"server-b\", 10)), (\"10.9.9.1\",), down=(\"Et4\",)),\\n    _leaf(\"leaf2\", \"10.0.0.12\", \"4.30.5M\", 65102, (1500, 9214), ((\"server-c\", 20), (\"printer\", 30)), (), down=(\"Et2\",)),\\n    _leaf(\"leaf3\", \"10.0.0.13\", \"4.32.1F\", 65103, (9214, 9214), ((\"server-d\", 20),), (\"10.9.9.1\",), reachable=False),\\n    _leaf(\"leaf4\", \"10.0.0.14\", \"4.32.1F\", 65104, (9214, 9214), ((\"server-e\", 20),), (\"10.9.9.1\",), login=\"something-else\"),\\n]\\n_BY_HOST = {key: d for d in _FABRIC for key in (d.name, d.ip)}\\n\\n\\nclass _Connection:\\n    def __init__(self, device, host, device_type):\\n        self._device, self.host, self.device_type = device, host, device_type\\n\\n    def _live(self):\\n        if self._device is None:\\n            raise OSError(\"Attempt to write data, but there is no active channel.\")\\n        return self._device\\n\\n    def find_prompt(self):\\n        return self._live().name + \"#\"\\n\\n    def send_command(self, command_string, **options):\\n        if options.get(\"use_textfsm\") or options.get(\"use_ttp\") or options.get(\"use_genie\"):\\n            raise NotImplementedError(\"The practice devices can\\'t parse output for you. On a real network this works.\")\\n        return self._live().show(command_string)\\n\\n    def send_config_set(self, config_commands=None, **options):\\n        device = self._live()\\n        lines = [config_commands] if isinstance(config_commands, str) else list(config_commands or [])\\n        rejected = device.configure(lines)\\n        out = [\"configure terminal\"]\\n        for line in lines:\\n            out.append(f\"{device.name}(config)#{line}\")\\n            if line.strip() in rejected:\\n                out.append(\"% Invalid input\")\\n        return \"\\\\n\".join(out + [f\"{device.name}(config)#end\", f\"{device.name}#\"])\\n\\n    def save_config(self, *args, **options):\\n        device = self._live()\\n        device.startup = device.running()\\n        return \"Copy completed successfully.\"\\n\\n    def disconnect(self):\\n        self._device = None\\n\\n    def __enter__(self):\\n        return self\\n\\n    def __exit__(self, *exc):\\n        self.disconnect()\\n\\n\\ndef ConnectHandler(*, device_type, host=\"\", ip=\"\", username=\"\", password=\"\", **options):\\n    \"\"\"Log in to one of the practice devices.\"\"\"\\n    if device_type not in _PLATFORMS:\\n        raise ValueError(\"Unsupported \\'device_type\\' currently supported platforms are: \\\\n\" + \"\\\\n\".join(_PLATFORMS))\\n    target = host or ip\\n    device = _BY_HOST.get(target)\\n    if device is None or not device.reachable:\\n        raise NetmikoTimeoutException(\\n            f\"TCP connection to device failed.\\\\n\\\\nDevice settings: {device_type} {target}:22\")\\n    if username != USERNAME or password != device.login:\\n        raise NetmikoAuthenticationException(\\n            f\"Authentication to device failed.\\\\n\\\\nDevice settings: {device_type} {target}:22\")\\n    return _Connection(device, target, device_type)\\n', 'requests': '\"\"\"A pretend `requests`, so lessons can call network APIs from a phone with no network.\\n\\nIt copies the small part of the real library the course teaches: same names, same arguments, same\\nexceptions. Behind it are three pretend services: a network controller with paged JSON, Arista eAPI on\\nthe leaves, and RESTCONF on core1. Every run starts fresh, and changes last until the run ends.\\nStandard library only: this file also runs in the browser\\'s Python.\\n\"\"\"\\nimport json as _json\\nimport types as _types\\nfrom urllib.parse import parse_qs as _parse_qs\\nfrom urllib.parse import urlencode as _urlencode\\nfrom urllib.parse import urlsplit as _urlsplit\\n\\nTOKEN = \"lab-token\"\\nLOGIN = (\"netops\", \"lab123\")\\n\\n\\nclass RequestException(OSError):\\n    \"\"\"Anything that goes wrong in a request.\"\"\"\\n\\n    def __init__(self, *args, response=None):\\n        super().__init__(*args)\\n        self.response = response\\n\\n\\nclass HTTPError(RequestException):\\n    \"\"\"raise_for_status() found a 4xx or 5xx answer.\"\"\"\\n\\n\\nclass ConnectionError(RequestException):\\n    \"\"\"No connection could be made.\"\"\"\\n\\n\\nclass Timeout(RequestException):\\n    \"\"\"No answer in time.\"\"\"\\n\\n\\nclass ConnectTimeout(ConnectionError, Timeout):\\n    \"\"\"No connection in time.\"\"\"\\n\\n\\nclass ReadTimeout(Timeout):\\n    \"\"\"Connected, but no answer in time.\"\"\"\\n\\n\\nclass JSONDecodeError(RequestException, ValueError):\\n    \"\"\"The answer isn\\'t JSON.\"\"\"\\n\\n\\nexceptions = _types.SimpleNamespace(\\n    RequestException=RequestException, HTTPError=HTTPError, ConnectionError=ConnectionError, Timeout=Timeout,\\n    ConnectTimeout=ConnectTimeout, ReadTimeout=ReadTimeout, JSONDecodeError=JSONDecodeError,\\n)\\n\\n_REASONS = {200: \"OK\", 204: \"No Content\", 400: \"Bad Request\", 401: \"Unauthorized\", 404: \"Not Found\", 405: \"Method Not Allowed\",\\n            415: \"Unsupported Media Type\", 503: \"Service Unavailable\"}\\n\\n\\nclass Response:\\n    def __init__(self, status_code, body, url, content_type=\"application/json\"):\\n        self.status_code, self.url = status_code, url\\n        self.reason = _REASONS[status_code]\\n        self.text = body if isinstance(body, str) else _json.dumps(body)\\n        self.headers = {\"Content-Type\": content_type}\\n\\n    @property\\n    def ok(self):\\n        return self.status_code < 400\\n\\n    def json(self):\\n        try:\\n            return _json.loads(self.text)\\n        except ValueError as exc:\\n            raise JSONDecodeError(str(exc), response=self) from None\\n\\n    def raise_for_status(self):\\n        if not self.ok:\\n            kind = \"Client\" if self.status_code < 500 else \"Server\"\\n            raise HTTPError(f\"{self.status_code} {kind} Error: {self.reason} for url: {self.url}\", response=self)\\n\\n    def __repr__(self):\\n        return f\"<Response [{self.status_code}]>\"\\n\\n\\n# ------------------------------------------------------------------ the pretend network\\ndef _device(name, role, site, status, mgmt_ip):\\n    return {\"name\": name, \"role\": role, \"site\": site, \"status\": status, \"mgmt_ip\": mgmt_ip, \"os_version\": \"4.32.1F\"}\\n\\n\\n_DEVICES = [\\n    _device(\"spine1\", \"spine\", \"dc1\", \"active\", \"10.0.0.1\"),\\n    _device(\"leaf1\", \"leaf\", \"dc1\", \"active\", \"10.0.0.11\"),\\n    _device(\"leaf2\", \"leaf\", \"dc1\", \"active\", \"10.0.0.12\"),\\n    _device(\"leaf3\", \"leaf\", \"dc1\", \"active\", \"10.0.0.13\"),\\n    _device(\"leaf4\", \"leaf\", \"dc2\", \"planned\", None),\\n    _device(\"oob1\", \"oob\", \"dc2\", \"active\", \"10.2.0.5\"),\\n    _device(\"spine2\", \"spine\", \"dc2\", \"active\", \"10.2.0.1\"),\\n]\\n_EAPI = {\\n    \"leaf1\": {\"version\": \"4.32.1F\", \"ports\": {\"Ethernet1\": (\"spine1-uplink\", \"connected\"), \"Ethernet2\": (\"spine2-uplink\", \"connected\"),\\n                                              \"Ethernet3\": (\"server-a\", \"connected\"), \"Ethernet4\": (\"server-b\", \"notconnect\")}},\\n    \"leaf2\": {\"version\": \"4.30.5M\", \"ports\": {\"Ethernet1\": (\"spine1-uplink\", \"connected\"), \"Ethernet2\": (\"spine2-uplink\", \"notconnect\"),\\n                                              \"Ethernet3\": (\"server-c\", \"connected\"), \"Ethernet4\": (\"printer\", \"connected\")}},\\n}\\n_RESTCONF = {\\n    \"GigabitEthernet1\": {\"description\": \"to spine1\", \"enabled\": True},\\n    \"GigabitEthernet2\": {\"description\": \"\", \"enabled\": True},\\n    \"GigabitEthernet3\": {\"description\": \"old lab link\", \"enabled\": False},\\n}\\n\\n\\ndef _controller(method, url, parts, headers, auth, body):\\n    if parts.path == \"/api/status\":\\n        return Response(200, {\"status\": \"ok\", \"version\": \"2.4.1\", \"devices\": {\"total\": len(_DEVICES), \"active\": sum(d[\"status\"] == \"active\" for d in _DEVICES)}}, url)\\n    if parts.path == \"/api/reports\":\\n        return Response(503, {\"detail\": \"Reports are being rebuilt.\"}, url)\\n    if headers.get(\"authorization\") != f\"Token {TOKEN}\":\\n        return Response(401, {\"detail\": \"Authentication credentials were not provided or are wrong.\"}, url)\\n    if method != \"GET\":\\n        return Response(405, {\"detail\": f\"Method {method} not allowed.\"}, url)\\n    if parts.path == \"/api/devices\":\\n        query = {k: v[0] for k, v in _parse_qs(parts.query).items()}\\n        found = [d for d in _DEVICES if all(d[k] == query[k] for k in (\"name\", \"role\", \"site\", \"status\") if k in query)]\\n        limit, offset = int(query.get(\"limit\", 3)), int(query.get(\"offset\", 0))\\n        more = offset + limit < len(found)\\n        next_url = f\"https://{parts.netloc}{parts.path}?\" + _urlencode({**query, \"limit\": limit, \"offset\": offset + limit})\\n        return Response(200, {\"count\": len(found), \"next\": next_url if more else None, \"results\": found[offset:offset + limit]}, url)\\n    if parts.path.startswith(\"/api/devices/\"):\\n        for d in _DEVICES:\\n            if d[\"name\"] == parts.path.rsplit(\"/\", 1)[1]:\\n                return Response(200, d, url)\\n    return Response(404, {\"detail\": \"Not found.\"}, url)\\n\\n\\ndef _eapi(host, method, url, parts, headers, auth, body):\\n    if parts.path != \"/command-api\":\\n        return Response(404, \"Not found\", url, \"text/html\")\\n    if auth != LOGIN:\\n        return Response(401, \"Unauthorized\", url, \"text/html\")\\n    if method != \"POST\":\\n        return Response(405, \"Method not allowed\", url, \"text/html\")\\n    cmds = ((body or {}).get(\"params\") or {}).get(\"cmds\")\\n    if (body or {}).get(\"method\") != \"runCmds\" or not isinstance(cmds, list):\\n        return Response(200, {\"jsonrpc\": \"2.0\", \"id\": (body or {}).get(\"id\"), \"error\": {\"code\": -32600, \"message\": \"Invalid request\"}}, url)\\n    data, results = _EAPI[host], []\\n    for i, cmd in enumerate(cmds, 1):\\n        if cmd == \"show version\":\\n            results.append({\"modelName\": \"DCS-7050SX3-48YC8\", \"version\": data[\"version\"], \"architecture\": \"x86_64\"})\\n        elif cmd == \"show hostname\":\\n            results.append({\"hostname\": host, \"fqdn\": f\"{host}.lab.example\"})\\n        elif cmd == \"show interfaces status\":\\n            results.append({\"interfaceStatuses\": {p: {\"description\": d, \"linkStatus\": s} for p, (d, s) in data[\"ports\"].items()}})\\n        else:\\n            message = f\"CLI command {i} of {len(cmds)} \\'{cmd}\\' failed: invalid command\"\\n            return Response(200, {\"jsonrpc\": \"2.0\", \"id\": body.get(\"id\"), \"error\": {\"code\": 1002, \"message\": message}}, url)\\n    return Response(200, {\"jsonrpc\": \"2.0\", \"id\": body.get(\"id\"), \"result\": results}, url)\\n\\n\\ndef _restconf(method, url, parts, headers, auth, body):\\n    yang = \"application/yang-data+json\"\\n    if auth != LOGIN:\\n        return Response(401, {\"errors\": {\"error\": [{\"error-tag\": \"access-denied\"}]}}, url, yang)\\n    base = \"/restconf/data/ietf-interfaces:interfaces\"\\n    name = parts.path[len(base + \"/interface=\"):] if parts.path.startswith(base + \"/interface=\") else None\\n    if parts.path != base and name not in _RESTCONF:\\n        return Response(404, {\"errors\": {\"error\": [{\"error-tag\": \"invalid-value\"}]}}, url, yang)\\n\\n    def entry(n):\\n        return {\"name\": n, \"type\": \"iana-if-type:ethernetCsmacd\", **_RESTCONF[n]}\\n\\n    if method == \"GET\":\\n        if headers.get(\"accept\") != yang:  # without it, this device answers in XML\\n            return Response(200, \"<interfaces xmlns=\\'urn:ietf:params:xml:ns:yang:ietf-interfaces\\'/>\", url, \"application/yang-data+xml\")\\n        if name:\\n            return Response(200, {\"ietf-interfaces:interface\": entry(name)}, url, yang)\\n        return Response(200, {\"ietf-interfaces:interfaces\": {\"interface\": [entry(n) for n in _RESTCONF]}}, url, yang)\\n    if method == \"PATCH\" and name:\\n        if headers.get(\"content-type\") != yang:\\n            return Response(415, {\"errors\": {\"error\": [{\"error-tag\": \"invalid-value\"}]}}, url, yang)\\n        change = (body or {}).get(\"ietf-interfaces:interface\")\\n        if not isinstance(change, dict) or not set(change) <= {\"name\", \"type\", \"description\", \"enabled\"}:\\n            return Response(400, {\"errors\": {\"error\": [{\"error-tag\": \"malformed-message\"}]}}, url, yang)\\n        _RESTCONF[name].update({k: v for k, v in change.items() if k in (\"description\", \"enabled\")})\\n        return Response(204, \"\", url, yang)\\n    return Response(405, {\"errors\": {\"error\": [{\"error-tag\": \"operation-not-supported\"}]}}, url, yang)\\n\\n\\ndef request(method, url, params=None, json=None, headers=None, auth=None, timeout=None, **options):\\n    if params:\\n        url += (\"&\" if \"?\" in url else \"?\") + _urlencode(params)\\n    parts = _urlsplit(url)\\n    host = parts.hostname or \"\"\\n    if parts.scheme not in (\"http\", \"https\"):\\n        raise RequestException(f\"Invalid URL {url!r}: No scheme supplied. Perhaps you meant https://{url}?\")\\n    sent = {k.lower(): v for k, v in (headers or {}).items()}\\n    if json is not None:\\n        json = _json.loads(_json.dumps(json))  # what arrives is what JSON can carry\\n        sent.setdefault(\"content-type\", \"application/json\")\\n    call = (method.upper(), url, parts, sent, tuple(auth) if auth else None, json)\\n    if host == \"controller.lab.example\":\\n        return _controller(*call)\\n    if host in _EAPI:\\n        return _eapi(host, *call)\\n    if host == \"core1\":\\n        return _restconf(*call)\\n    if host == \"leaf3\":\\n        if timeout is None:\\n            raise RuntimeError(\"leaf3 never answers. With no timeout, a real script would wait here for a very long time. Add timeout=5.\")\\n        raise ConnectTimeout(f\"Connection to leaf3 timed out. (connect timeout={timeout})\")\\n    raise ConnectionError(f\"Failed to resolve \\'{host}\\'\")\\n\\n\\ndef get(url, params=None, **options):\\n    return request(\"GET\", url, params=params, **options)\\n\\n\\ndef post(url, data=None, json=None, **options):\\n    return request(\"POST\", url, json=json, **options)\\n\\n\\ndef put(url, data=None, **options):\\n    return request(\"PUT\", url, **options)\\n\\n\\ndef patch(url, data=None, **options):\\n    return request(\"PATCH\", url, **options)\\n\\n\\ndef delete(url, **options):\\n    return request(\"DELETE\", url, **options)\\n\\n\\nclass Session:\\n    \"\"\"Remembers headers and auth between requests.\"\"\"\\n\\n    def __init__(self):\\n        self.headers, self.auth = {}, None\\n\\n    def request(self, method, url, headers=None, auth=None, **options):\\n        return request(method, url, headers={**self.headers, **(headers or {})}, auth=auth or self.auth, **options)\\n\\n    def get(self, url, **options):\\n        return self.request(\"GET\", url, **options)\\n\\n    def post(self, url, **options):\\n        return self.request(\"POST\", url, **options)\\n\\n    def patch(self, url, **options):\\n        return self.request(\"PATCH\", url, **options)\\n\\n    def close(self):\\n        pass\\n\\n    def __enter__(self):\\n        return self\\n\\n    def __exit__(self, *exc):\\n        self.close()\\n'})\nuse_shell('\"\"\"A practice Linux shell: enough of bash and its everyday tools to teach pipes, on real files in the current folder.\\n\\nThe browser has no Linux, so the app runs learner commands with this. It copies GNU behaviour for what it knows and\\nsays so plainly for what it doesn\\'t, rather than guessing. content/tests/test_shell.py compares it with real bash.\\nStandard library only: it ships inside course.json and runs in Pyodide.\\n\"\"\"\\nimport datetime\\nimport fnmatch\\nimport glob\\nimport os\\nimport re\\nimport shutil\\nimport time\\n\\nSTEPS_MAX = 20000  # commands per run, so a loop that never ends stops\\n\\n\\nclass ShellError(Exception):\\n    \"\"\"The commands can\\'t be run as written. `line` is where.\"\"\"\\n\\n    def __init__(self, message, line=None):\\n        super().__init__(message)\\n        self.line = line\\n\\n\\nclass _Exit(Exception):\\n    pass\\n\\n\\nclass _Fail(Exception):\\n    \"\"\"A command stops with a message on stderr and an exit code.\"\"\"\\n\\n    def __init__(self, message, status=2):\\n        super().__init__(message)\\n        self.status = status\\n\\n\\n# ------------------------------------------------------------------ reading the script\\nOPERATORS = [\"2>&1\", \">&2\", \"1>&2\", \"2>>\", \"2>\", \"&&\", \"||\", \">>\", \";;\", \"|\", \";\", \">\", \"<\", \"&\", \"(\", \")\", \"\\\\n\"]\\nWORDS_THAT_END = {\"do\", \"done\", \"then\", \"else\", \"elif\", \"fi\"}\\n\\n\\nclass _Tok:\\n    def __init__(self, kind, line, text=\"\", parts=None):\\n        self.kind, self.line, self.text, self.parts = kind, line, text, parts or []\\n\\n\\ndef _closing(src, i, line):\\n    \"\"\"Where the $( that starts before i ends.\"\"\"\\n    depth, quote = 1, \"\"\\n    while i < len(src):\\n        c = src[i]\\n        if quote:\\n            if c == \"\\\\\\\\\" and quote == \\'\"\\':\\n                i += 1\\n            elif c == quote:\\n                quote = \"\"\\n        elif c in \"\\'\\\\\"\":\\n            quote = c\\n        elif c == \"\\\\\\\\\":\\n            i += 1\\n        elif c == \"(\":\\n            depth += 1\\n        elif c == \")\":\\n            depth -= 1\\n            if not depth:\\n                return i\\n        i += 1\\n    raise ShellError(\"a $( is never closed with )\", line)\\n\\n\\ndef _dollar(src, i, line, quoted):\\n    \"\"\"The $... at i as (part, where it ends), or None for a plain dollar sign.\"\"\"\\n    rest = src[i + 1:]\\n    if rest.startswith(\"((\"):\\n        end = src.find(\"))\", i)\\n        if end < 0:\\n            raise ShellError(\"a $(( is never closed with ))\", line)\\n        return (\"sum\", src[i + 3:end], quoted), end + 2\\n    if rest.startswith(\"(\"):\\n        end = _closing(src, i + 2, line)\\n        return (\"run\", src[i + 2:end], quoted), end + 1\\n    m = re.match(r\"\\\\{(\\\\w+)\\\\}|([A-Za-z_]\\\\w*|[?0-9#@])\", rest)\\n    if m:\\n        return (\"var\", m.group(1) or m.group(2), quoted), i + 1 + m.end()\\n    if rest.startswith(\"{\"):\\n        raise ShellError(\"this practice shell only knows ${name}, without anything else inside the braces\", line)\\n    return None\\n\\n\\ndef _tokens(src):\\n    out, i, line = [], 0, 1\\n    while i < len(src):\\n        c = src[i]\\n        if c in \" \\\\t\":\\n            i += 1\\n            continue\\n        if src.startswith(\"\\\\\\\\\\\\n\", i):\\n            i, line = i + 2, line + 1\\n            continue\\n        if c == \"#\":\\n            while i < len(src) and src[i] != \"\\\\n\":\\n                i += 1\\n            continue\\n        op = next((o for o in OPERATORS if src.startswith(o, i)), None)\\n        if op:\\n            out.append(_Tok(\"op\", line, op))\\n            i += len(op)\\n            line += op == \"\\\\n\"\\n            continue\\n        parts, start, plain = [], line, \"\"\\n        first = i\\n        while i < len(src) and src[i] not in \" \\\\t\\\\n|;<>&()\":\\n            c = src[i]\\n            if c == \"\\'\":\\n                end = src.find(\"\\'\", i + 1)\\n                if end < 0:\\n                    raise ShellError(\"a \\' is never closed\", start)\\n                parts.append((\"text\", src[i + 1:end], True))\\n                line += src.count(\"\\\\n\", i, end)\\n                i = end + 1\\n            elif c == \\'\"\\':\\n                i += 1\\n                text = \"\"\\n                parts.append((\"text\", \"\", True))\\n                while True:\\n                    if i >= len(src):\\n                        raise ShellError(\\'a \" is never closed\\', start)\\n                    c = src[i]\\n                    if c == \\'\"\\':\\n                        i += 1\\n                        break\\n                    if c == \"\\\\\\\\\" and i + 1 < len(src) and src[i + 1] in \\'\"\\\\\\\\$`\\':\\n                        text += src[i + 1]\\n                        i += 2\\n                        continue\\n                    found = _dollar(src, i, line, True) if c == \"$\" else None\\n                    if found:\\n                        parts += [(\"text\", text, True), found[0]]\\n                        text = \"\"\\n                        i = found[1]\\n                        continue\\n                    line += c == \"\\\\n\"\\n                    text += c\\n                    i += 1\\n                parts.append((\"text\", text, True))\\n            elif c == \"\\\\\\\\\":\\n                if i + 1 < len(src):\\n                    parts.append((\"text\", src[i + 1], True))\\n                i += 2\\n            elif c == \"`\":\\n                raise ShellError(\"use $(...) instead of backticks here\", line)\\n            else:\\n                found = _dollar(src, i, line, False) if c == \"$\" else None\\n                if found:\\n                    parts.append(found[0])\\n                    i = found[1]\\n                else:\\n                    parts.append((\"text\", c, False))\\n                    plain += c\\n                    i += 1\\n        out.append(_Tok(\"word\", start, src[first:i], parts))\\n    out.append(_Tok(\"end\", line))\\n    return out\\n\\n\\nclass _Parser:\\n    def __init__(self, src):\\n        self.toks, self.i = _tokens(src), 0\\n\\n    @property\\n    def now(self):\\n        return self.toks[self.i]\\n\\n    def op(self, *texts):\\n        if self.now.kind == \"op\" and self.now.text in texts:\\n            self.i += 1\\n            return self.toks[self.i - 1].text\\n        return None\\n\\n    def word(self, text):\\n        if self.now.kind == \"word\" and self.now.text == text:\\n            self.i += 1\\n            return True\\n        return False\\n\\n    def need(self, text, why):\\n        while self.op(\"\\\\n\"):\\n            pass\\n        if not self.word(text):\\n            raise ShellError(f\"{why} needs a {text}\", self.now.line)\\n\\n    def block(self, *ends):\\n        out = []\\n        while True:\\n            while self.op(\"\\\\n\", \";\"):\\n                pass\\n            t = self.now\\n            if t.kind == \"end\" or (t.kind == \"word\" and t.text in ends):\\n                return out\\n            if t.kind == \"word\" and t.text in WORDS_THAT_END:\\n                raise ShellError(f\"didn\\'t expect {t.text} here\", t.line)\\n            out.append(self.and_or())\\n            if self.now.kind == \"op\" and self.now.text not in (\"\\\\n\", \";\"):\\n                raise ShellError(f\"didn\\'t expect {self.now.text} here\", self.now.line)\\n\\n    def and_or(self):\\n        items = [(\"\", self.pipeline())]\\n        while op := self.op(\"&&\", \"||\"):\\n            while self.op(\"\\\\n\"):\\n                pass\\n            items.append((op, self.pipeline()))\\n        return items\\n\\n    def pipeline(self):\\n        negate = self.word(\"!\")\\n        cmds = [self.command()]\\n        while self.op(\"|\"):\\n            while self.op(\"\\\\n\"):\\n                pass\\n            cmds.append(self.command())\\n        return negate, cmds\\n\\n    def command(self):\\n        t = self.now\\n        if t.kind != \"word\":\\n            what = \"the end\" if t.kind == \"end\" or t.text == \"\\\\n\" else t.text\\n            raise ShellError(f\"expected a command before {what}\", t.line)\\n        if self.word(\"while\") or self.word(\"until\"):\\n            test = self.block(\"do\")\\n            self.need(\"do\", t.text)\\n            body = self.block(\"done\")\\n            self.need(\"done\", t.text)\\n            node = (t.text, test, body)\\n        elif self.word(\"for\"):\\n            name = self.now.text\\n            self.i += 1\\n            self.need(\"in\", \"for\")\\n            words = []\\n            while self.now.kind == \"word\":\\n                words.append(self.now)\\n                self.i += 1\\n            self.op(\";\")\\n            self.need(\"do\", \"for\")\\n            body = self.block(\"done\")\\n            self.need(\"done\", \"for\")\\n            node = (\"for\", name, words, body)\\n        elif self.word(\"if\"):\\n            node = self.if_rest()\\n        else:\\n            return self.simple()\\n        return (\"compound\", node, self.redirects(), t.line)\\n\\n    def if_rest(self):\\n        test = self.block(\"then\")\\n        self.need(\"then\", \"if\")\\n        yes = self.block(\"elif\", \"else\", \"fi\")\\n        no = []\\n        if self.word(\"elif\"):\\n            return (\"if\", test, yes, self.if_rest())\\n        if self.word(\"else\"):\\n            no = self.block(\"fi\")\\n        self.need(\"fi\", \"if\")\\n        return (\"if\", test, yes, no)\\n\\n    def redirect(self):\\n        op = self.op(\"2>&1\", \">&2\", \"1>&2\", \"2>>\", \"2>\", \">>\", \">\", \"<\")\\n        if not op:\\n            return None\\n        if op in (\"2>&1\", \">&2\", \"1>&2\"):\\n            return (op, None)\\n        if self.now.kind != \"word\":\\n            raise ShellError(f\"{op} needs a file name after it\", self.now.line)\\n        self.i += 1\\n        return (op, self.toks[self.i - 1])\\n\\n    def redirects(self):\\n        out = []\\n        while r := self.redirect():\\n            out.append(r)\\n        return out\\n\\n    def simple(self):\\n        line, words, redirects = self.now.line, [], []\\n        while True:\\n            if self.now.kind == \"word\":\\n                words.append(self.now)\\n                self.i += 1\\n            elif r := self.redirect():\\n                redirects.append(r)\\n            else:\\n                break\\n        if self.now.kind == \"op\" and self.now.text in (\"&\", \"(\", \")\"):\\n            raise ShellError(f\"this practice shell doesn\\'t know {self.now.text} here\", self.now.line)\\n        return (\"simple\", words, redirects, line)\\n\\n\\n# ------------------------------------------------------------------ patterns\\nCLASSES = {\\n    \"digit\": \"0-9\", \"alpha\": \"A-Za-z\", \"alnum\": \"A-Za-z0-9\", \"upper\": \"A-Z\", \"lower\": \"a-z\", \"space\": r\"\\\\s\", \"blank\": r\" \\\\t\",\\n    \"xdigit\": \"0-9A-Fa-f\", \"punct\": re.escape(\"!\\\\\"#$%&\\'()*+,-./:;<=>?@[\\\\\\\\]^_`{|}~\"),\\n}\\n\\n\\ndef to_python(pattern, extended):\\n    \"\"\"A grep pattern as a Python one. Without -E, | + ? ( ) { } are ordinary characters unless a \\\\\\\\ comes first.\"\"\"\\n    out, i, special = \"\", 0, \"|+?(){}\"\\n    while i < len(pattern):\\n        c = pattern[i]\\n        if c == \"[\":\\n            end = pattern.find(\"]\", i + 2 + (pattern[i + 1:i + 2] == \"^\"))\\n            while end > 0 and (m := re.match(r\"\\\\[:\\\\w*$\", pattern[pattern.rfind(\"[\", 0, end):end - 1])):\\n                end = pattern.find(\"]\", end + 1)\\n            if end < 0:\\n                raise _Fail(\"Unmatched [, [^, [:, [., or [=\")\\n            inner = pattern[i + 1:end].replace(\"\\\\\\\\\", \"\\\\\\\\\\\\\\\\\")\\n            out += \"[\" + re.sub(r\"\\\\[:(\\\\w+):\\\\]\", lambda m: CLASSES[m.group(1)], inner) + \"]\"\\n            i = end + 1\\n        elif c == \"\\\\\\\\\" and i + 1 < len(pattern):\\n            n = pattern[i + 1]\\n            if n in special:\\n                out += re.escape(n) if extended else n\\n            elif n in \"wWsSbB\":\\n                out += \"\\\\\\\\\" + n\\n            elif n in \"<>\":\\n                out += r\"\\\\b\"\\n            else:\\n                out += re.escape(n)  # grep has no \\\\d: it means a plain d\\n            i += 2\\n        elif c in special:\\n            out += c if extended else re.escape(c)\\n            i += 1\\n        else:\\n            out += c if c in \".*^$\" else re.escape(c)\\n            i += 1\\n    return out\\n\\n\\n# ------------------------------------------------------------------ awk\\nAWK_TOKEN = re.compile(r\\'\\\\s*(?:(?P<num>\\\\d+\\\\.?\\\\d*)|(?P<str>\"(?:\\\\\\\\.|[^\"\\\\\\\\])*\")|(?P<name>[A-Za-z_]\\\\w*)|(?P<op>\\\\+\\\\+|--|\\\\+=|-=|==|!=|<=|>=|&&|\\\\|\\\\||!~|[-+*/%<>=~!,;(){}\\\\[\\\\]$\\\\n])|(?P<bad>\\\\S))\\')\\nAWK_KNOWN = \"print, if, for (x in list), length, tolower, toupper, substr, END, NR, NF, sums and counts\"\\n\\n\\nclass _Awk:\\n    \"\"\"The awk people use in one-liners: patterns, print, sums, counts, if and for-in.\"\"\"\\n\\n    def __init__(self, program, sep):\\n        self.toks, i = [], 0\\n        while program[i:].strip(\" \\\\t\"):\\n            regex_ok = not self.toks or self.toks[-1] in [(\"op\", o) for o in (\"~\", \"!~\", \"!\", \"(\", \"&&\", \"||\", \"{\", \"}\", \";\", \"\\\\n\", \",\")]\\n            m = re.match(r\"\\\\s*/((?:\\\\\\\\.|[^/\\\\\\\\])*)/\", program[i:]) if regex_ok else None\\n            if m:\\n                self.toks.append((\"re\", re.compile(to_python(m.group(1), True))))\\n            else:\\n                m = AWK_TOKEN.match(program, i)\\n                if m.lastgroup == \"bad\":\\n                    raise _Fail(f\"awk: this practice shell can\\'t read {m.group().strip()!r} in the program\")\\n                self.toks.append((m.lastgroup, m.group(m.lastgroup)))\\n                i = m.end()\\n                continue\\n            i += m.end()\\n        self.i, self.sep, self.vars, self.rules = 0, sep, {}, []\\n        while self.skip() is None and self.i < len(self.toks):\\n            when = None if self.peek(\"{\") else self.expr()\\n            self.rules.append((when, self.body() if self.peek(\"{\") else [(\"print\", [])]))\\n\\n    # reading\\n    def tok(self):\\n        return self.toks[self.i] if self.i < len(self.toks) else (\"end\", \"\")\\n\\n    def peek(self, *ops):\\n        return self.tok()[0] == \"op\" and self.tok()[1] in ops\\n\\n    def take(self, *ops):\\n        if self.peek(*ops):\\n            self.i += 1\\n            return self.toks[self.i - 1][1]\\n        return None\\n\\n    def must(self, op):\\n        if not self.take(op):\\n            raise _Fail(f\"awk: expected {op} but found {self.tok()[1] or \\'the end of the program\\'}\")\\n\\n    def skip(self):\\n        while self.take(\";\", \"\\\\n\"):\\n            pass\\n\\n    def body(self):\\n        self.must(\"{\")\\n        out = []\\n        while self.skip() is None and not self.take(\"}\"):\\n            if self.tok()[0] == \"end\":\\n                raise _Fail(\"awk: a { is never closed with }\")\\n            out.append(self.statement())\\n        return out\\n\\n    def block(self):\\n        self.skip()\\n        return self.body() if self.peek(\"{\") else [self.statement()]\\n\\n    def statement(self):\\n        if self.tok() == (\"name\", \"print\"):\\n            self.i += 1\\n            items = []\\n            while not self.peek(\";\", \"}\", \"\\\\n\") and self.tok()[0] != \"end\":\\n                items.append(self.expr())\\n                if not self.take(\",\"):\\n                    break\\n            return (\"print\", items)\\n        if self.tok() == (\"name\", \"if\"):\\n            self.i += 1\\n            self.must(\"(\")\\n            test = self.expr()\\n            self.must(\")\")\\n            yes = self.block()\\n            at = self.i\\n            self.skip()\\n            if self.tok() == (\"name\", \"else\"):\\n                self.i += 1\\n                return (\"if\", test, yes, self.block())\\n            self.i = at\\n            return (\"if\", test, yes, [])\\n        if self.tok() == (\"name\", \"for\"):\\n            self.i += 1\\n            self.must(\"(\")\\n            name = self.tok()[1]\\n            self.i += 1\\n            if self.tok() != (\"name\", \"in\"):\\n                raise _Fail(f\"awk: this practice shell knows {AWK_KNOWN}\")\\n            self.i += 1\\n            table = self.tok()[1]\\n            self.i += 1\\n            self.must(\")\")\\n            return (\"for\", name, table, self.block())\\n        if self.tok() == (\"name\", \"printf\"):\\n            raise _Fail(\"awk: this practice shell has print but not printf\")\\n        return (\"do\", self.expr())\\n\\n    def expr(self):\\n        left = self.either()\\n        if op := self.take(\"=\", \"+=\", \"-=\"):\\n            if left[0] not in (\"var\", \"item\"):\\n                raise _Fail(\"awk: only a name can be given a value\")\\n            return (\"set\", left, op, self.expr())\\n        return left\\n\\n    def either(self):\\n        left = self.both()\\n        while self.take(\"||\"):\\n            left = (\"or\", left, self.both())\\n        return left\\n\\n    def both(self):\\n        left = self.compare()\\n        while self.take(\"&&\"):\\n            left = (\"and\", left, self.compare())\\n        return left\\n\\n    def compare(self):\\n        left = self.joined()\\n        if op := self.take(\"==\", \"!=\", \"<=\", \">=\", \"<\", \">\", \"~\", \"!~\"):\\n            return (\"cmp\", op, left, self.joined())\\n        return left\\n\\n    def joined(self):\\n        left = self.sum()\\n        while self.tok()[0] in (\"num\", \"str\", \"name\") and self.tok() != (\"name\", \"in\") or self.peek(\"$\", \"(\"):\\n            left = (\"join\", left, self.sum())\\n        return left\\n\\n    def sum(self):\\n        left = self.product()\\n        while op := self.take(\"+\", \"-\"):\\n            left = (\"sum\", op, left, self.product())\\n        return left\\n\\n    def product(self):\\n        left = self.unary()\\n        while op := self.take(\"*\", \"/\", \"%\"):\\n            left = (\"sum\", op, left, self.unary())\\n        return left\\n\\n    def unary(self):\\n        if self.take(\"!\"):\\n            return (\"not\", self.unary())\\n        if self.take(\"-\"):\\n            return (\"sum\", \"-\", (\"value\", 0), self.unary())\\n        node = self.atom()\\n        if op := self.take(\"++\", \"--\"):\\n            return (\"bump\", node, 1 if op == \"++\" else -1)\\n        return node\\n\\n    def atom(self):\\n        kind, text = self.tok()\\n        self.i += 1\\n        if kind == \"num\":\\n            return (\"value\", float(text))\\n        if kind == \"str\":\\n            return (\"value\", re.sub(r\"\\\\\\\\(.)\", lambda m: {\"t\": \"\\\\t\", \"n\": \"\\\\n\"}.get(m.group(1), m.group(1)), text[1:-1]))\\n        if kind == \"re\":\\n            return (\"match\", text)\\n        if kind == \"op\" and text == \"$\":\\n            return (\"field\", self.atom())\\n        if kind == \"op\" and text == \"(\":\\n            node = self.expr()\\n            self.must(\")\")\\n            return node\\n        if kind == \"name\":\\n            if self.take(\"[\"):\\n                key = self.expr()\\n                self.must(\"]\")\\n                return (\"item\", text, key)\\n            if self.peek(\"(\") and text in (\"length\", \"tolower\", \"toupper\", \"substr\"):\\n                self.i += 1\\n                args = [] if self.peek(\")\") else [self.expr()]\\n                while self.take(\",\"):\\n                    args.append(self.expr())\\n                self.must(\")\")\\n                return (\"call\", text, args)\\n            if self.peek(\"(\") or text in (\"while\", \"getline\", \"system\", \"split\", \"gsub\", \"sub\"):\\n                raise _Fail(f\"awk: this practice shell doesn\\'t have {text}. It knows {AWK_KNOWN}\")\\n            return (\"var\", text)\\n        raise _Fail(f\"awk: didn\\'t expect {text or \\'the end of the program\\'}\")\\n\\n    # running\\n    def run(self, text, write):\\n        self.write, self.nr = write, 0\\n        self.line(\"\")\\n        for when, body in self.rules:\\n            if when == (\"var\", \"BEGIN\"):\\n                self.do(body)\\n        for line in _lines(text):\\n            self.nr += 1\\n            self.line(line)\\n            for when, body in self.rules:\\n                if when not in ((\"var\", \"BEGIN\"), (\"var\", \"END\")) and (when is None or self.true(self.value(when))):\\n                    self.do(body)\\n        for when, body in self.rules:\\n            if when == (\"var\", \"END\"):\\n                self.do(body)\\n\\n    def line(self, text):\\n        self.text = text\\n        self.fields = text.split() if self.sep is None else (text.split(self.sep) if text else [])\\n\\n    def do(self, body):\\n        for s in body:\\n            if s[0] == \"print\":\\n                self.write((\" \".join(self.show(self.value(e)) for e in s[1]) if s[1] else self.text) + \"\\\\n\")\\n            elif s[0] == \"if\":\\n                self.do(s[2] if self.true(self.value(s[1])) else s[3])\\n            elif s[0] == \"for\":\\n                for key in list(self.vars.get(s[2], {})):\\n                    self.vars[s[1]] = key\\n                    self.do(s[3])\\n            else:\\n                self.value(s[1])\\n\\n    def show(self, v):\\n        if isinstance(v, float):\\n            return str(int(v)) if v == int(v) else f\"{v:.6g}\"\\n        return v\\n\\n    @staticmethod\\n    def num(v):\\n        if isinstance(v, float):\\n            return v\\n        m = re.match(r\"\\\\s*[-+]?(\\\\d+\\\\.?\\\\d*|\\\\.\\\\d+)([eE][-+]?\\\\d+)?\", v)\\n        return float(m.group()) if m else 0.0\\n\\n    @staticmethod\\n    def looks_like_number(v):\\n        return isinstance(v, float) or bool(re.fullmatch(r\"\\\\s*[-+]?(\\\\d+\\\\.?\\\\d*|\\\\.\\\\d+)([eE][-+]?\\\\d+)?\\\\s*\", v))\\n\\n    def true(self, v):\\n        return v != 0.0 if self.looks_like_number(v) and isinstance(v, float) else bool(v) and v != \"0\"\\n\\n    def store(self, node, v):\\n        if node[0] == \"var\":\\n            self.vars[node[1]] = v\\n        elif node[0] == \"item\":\\n            self.vars.setdefault(node[1], {})[self.show(self.value(node[2]))] = v\\n        else:\\n            raise _Fail(\"awk: only a name can be counted up\")\\n\\n    def value(self, e):\\n        kind = e[0]\\n        if kind == \"value\":\\n            return float(e[1]) if isinstance(e[1], (int, float)) else e[1]\\n        if kind == \"field\":\\n            n = int(self.num(self.value(e[1])))\\n            return self.text if n == 0 else self.fields[n - 1] if n <= len(self.fields) else \"\"\\n        if kind == \"var\":\\n            if e[1] in (\"NR\", \"NF\"):\\n                return float(self.nr if e[1] == \"NR\" else len(self.fields))\\n            v = self.vars.get(e[1], \"\")\\n            if isinstance(v, dict):\\n                raise _Fail(f\"awk: {e[1]} is a table, so say which entry: {e[1]}[...]\")\\n            return v\\n        if kind == \"item\":\\n            return self.vars.setdefault(e[1], {}).setdefault(self.show(self.value(e[2])), \"\")\\n        if kind == \"match\":\\n            return float(bool(e[1].search(self.text)))\\n        if kind == \"not\":\\n            return float(not self.true(self.value(e[1])))\\n        if kind in (\"and\", \"or\"):\\n            left = self.true(self.value(e[1]))\\n            return float((left and self.true(self.value(e[2]))) if kind == \"and\" else (left or self.true(self.value(e[2]))))\\n        if kind == \"join\":\\n            return self.show(self.value(e[1])) + self.show(self.value(e[2]))\\n        if kind == \"sum\":\\n            a, b = self.num(self.value(e[2])), self.num(self.value(e[3]))\\n            if e[1] in \"/%\" and b == 0:\\n                raise _Fail(\"awk: division by zero\")\\n            return {\"+\": lambda: a + b, \"-\": lambda: a - b, \"*\": lambda: a * b, \"/\": lambda: a / b, \"%\": lambda: float(a % b)}[e[1]]()\\n        if kind == \"set\":\\n            v = self.value(e[3])\\n            if e[2] != \"=\":\\n                old = self.num(self.value(e[1]))\\n                v = old + self.num(v) if e[2] == \"+=\" else old - self.num(v)\\n            self.store(e[1], v)\\n            return v\\n        if kind == \"bump\":\\n            old = self.num(self.value(e[1]))\\n            self.store(e[1], old + e[2])\\n            return old\\n        if kind == \"call\":\\n            args = [self.value(a) for a in e[2]] or [self.text]\\n            text = self.show(args[0])\\n            if e[1] == \"length\":\\n                return float(len(text))\\n            if e[1] == \"substr\":\\n                start = int(self.num(args[1])) - 1\\n                return text[max(0, start):] if len(args) < 3 else text[max(0, start):start + int(self.num(args[2]))]\\n            return text.lower() if e[1] == \"tolower\" else text.upper()\\n        op, a = e[1], self.value(e[2])\\n        if op in (\"~\", \"!~\"):\\n            pattern = e[3][1] if e[3][0] == \"match\" else re.compile(to_python(self.show(self.value(e[3])), True))\\n            return float(bool(pattern.search(self.show(a))) == (op == \"~\"))\\n        b = self.value(e[3])\\n        literal = [x[0] == \"value\" and isinstance(x[1], str) for x in (e[2], e[3])]\\n        if not any(literal) and self.looks_like_number(a) and self.looks_like_number(b):\\n            a, b = self.num(a), self.num(b)\\n        else:\\n            a, b = self.show(a), self.show(b)\\n        return float({\"==\": a == b, \"!=\": a != b, \"<\": a < b, \">\": a > b, \"<=\": a <= b, \">=\": a >= b}[op])\\n\\n\\n# ------------------------------------------------------------------ the tools\\ndef _lines(text):\\n    out = text.split(\"\\\\n\")\\n    return out[:-1] if out[-1] == \"\" else out\\n\\n\\nclass _In:\\n    \"\"\"Standard input. `read` takes one line at a time; everything else takes what\\'s left.\"\"\"\\n\\n    def __init__(self, text=\"\"):\\n        self.left = text\\n\\n    def rest(self):\\n        text, self.left = self.left, \"\"\\n        return text\\n\\n    def line(self):\\n        if not self.left:\\n            return None\\n        line, _, self.left = self.left.partition(\"\\\\n\")\\n        return line\\n\\n\\ndef _options(name, args, flags=\"\", valued=\"\", long=None):\\n    \"\"\"Split `-la -n 5 file` into ({\"l\": True, \"n\": \"5\"}, [\"file\"]).\"\"\"\\n    got, rest, args = {}, [], list(args)\\n    while args:\\n        a = args.pop(0)\\n        if a == \"--\":\\n            return got, rest + args\\n        if a.startswith(\"--\"):\\n            if a[2:] not in (long or {}):\\n                raise _Fail(f\"{name}: this practice shell doesn\\'t have the option {a}\")\\n            got[long[a[2:]]] = True\\n        elif len(a) > 1 and a[0] == \"-\":\\n            for i, c in enumerate(a[1:], 2):\\n                if c in valued:\\n                    if not a[i:] and not args:\\n                        raise _Fail(f\"{name}: option -{c} needs a value after it\")\\n                    v = a[i:] or args.pop(0)\\n                    got[c] = got[c] + [v] if c in got else [v]\\n                    break\\n                if c not in flags:\\n                    raise _Fail(f\"{name}: this practice shell doesn\\'t have the option -{c}\")\\n                got[c] = True\\n        else:\\n            rest.append(a)\\n    return got, rest\\n\\n\\nclass Shell:\\n    def __init__(self, open_ports=(), listening=()):\\n        self.vars, self.status, self.screen, self.steps = {}, 0, [], 0\\n        self.log = []  # every (name, value) set, in order: how the app says what a name holds\\n        self.open_ports, self.listening = set(open_ports), list(listening)\\n\\n    def set(self, name, value, log=True):\\n        self.vars[name] = value\\n        if log:\\n            self.log.append((name, value))\\n\\n    # -- running a script\\n    def run(self, src):\\n        \"\"\"Run the script. What it prints, errors included, is in self.screen; the exit code in self.status.\"\"\"\\n        tree = _Parser(src).block()\\n        try:\\n            self.block(tree, _In(), self.screen.append)\\n        except _Exit:\\n            pass\\n        return \"\".join(self.screen)\\n\\n    def block(self, tree, stdin, write):\\n        for and_or in tree:\\n            for op, (negate, cmds) in and_or:\\n                if (op == \"&&\" and self.status) or (op == \"||\" and not self.status):\\n                    continue\\n                self.pipeline(cmds, stdin, write)\\n                if negate:\\n                    self.status = int(not self.status)\\n\\n    def pipeline(self, cmds, stdin, write):\\n        for i, cmd in enumerate(cmds):\\n            out = []\\n            alone = len(cmds) == 1\\n            saved = dict(self.vars)\\n            try:\\n                self.command(cmd, stdin, write if i == len(cmds) - 1 else out.append)\\n            except _Exit:\\n                if alone:\\n                    raise\\n            if not alone:\\n                self.vars = saved  # each part of a pipe runs in a shell of its own\\n            stdin = _In(\"\".join(out))\\n\\n    def command(self, cmd, stdin, write):\\n        kind, what, redirects, line = cmd\\n        self.steps += 1\\n        if self.steps > STEPS_MAX:\\n            raise ShellError(\"this ran too many commands, so it was stopped. Check for a loop that never ends\", line)\\n        err = self.screen.append\\n        files = []\\n        self.writing = \"\"\\n        try:\\n            for op, word in redirects:\\n                if op == \"2>&1\":\\n                    err = write\\n                elif op in (\">&2\", \"1>&2\"):\\n                    write = err\\n                else:\\n                    name = \" \".join(self.expand(word))\\n                    if op == \"<\":\\n                        stdin = _In(self.read(\"bash\", name))\\n                    elif name == \"/dev/null\":\\n                        sink = lambda text: None\\n                        write, err = (write, sink) if op.startswith(\"2\") else (sink, err)\\n                    else:\\n                        try:\\n                            fh = open(name, \"a\" if op.endswith(\">>\") else \"w\", encoding=\"utf-8\", newline=\"\")\\n                        except OSError as e:\\n                            raise _Fail(f\"bash: {name}: {e.strerror}\", 1)\\n                        files.append(fh)\\n                        self.writing = name if op == \">\" else self.writing\\n                        write, err = (write, fh.write) if op.startswith(\"2\") else (fh.write, err)\\n            if kind == \"compound\":\\n                self.status = 0\\n                self.compound(what, stdin, write)\\n            else:\\n                self.simple(what, line, stdin, write, err)\\n        except _Fail as e:\\n            err(f\"{e}\\\\n\")\\n            self.status = e.status\\n        finally:\\n            for fh in files:\\n                fh.close()\\n\\n    def compound(self, node, stdin, write):\\n        kind = node[0]\\n        if kind == \"if\":\\n            _, test, yes, no = node\\n            self.block(test, stdin, write)\\n            chosen = yes if self.status == 0 else no\\n            self.status = 0\\n            if isinstance(chosen, tuple):\\n                self.compound(chosen, stdin, write)\\n            else:\\n                self.block(chosen, stdin, write)\\n            return\\n        status = 0\\n        if kind == \"for\":\\n            for value in [w for word in node[2] for w in self.expand(word)]:\\n                self.set(node[1], value)\\n                self.block(node[3], stdin, write)\\n                status = self.status\\n        else:\\n            while True:\\n                self.block(node[1], stdin, write)\\n                if (self.status == 0) != (kind == \"while\"):\\n                    break\\n                self.block(node[2], stdin, write)\\n                status = self.status\\n        self.status = status\\n\\n    def simple(self, words, line, stdin, write, err):\\n        words = list(words)\\n        while words and (m := re.match(r\"([A-Za-z_]\\\\w*)=\", words[0].text)):\\n            word = words.pop(0)\\n            value = _Tok(\"word\", word.line, \"\", word.parts[len(m.group()):])\\n            self.status = 0\\n            self.set(m.group(1), self.text(value))\\n        args = [w for word in words for w in self.expand(word)]\\n        if not args:\\n            return\\n        self.call(args, stdin, write, err)\\n\\n    def call(self, args, stdin, write, err):\\n        name = args[0]\\n        tool = getattr(self, \"do_\" + {\"[\": \"test\", \"[[\": \"test\", \"true\": \"ok\", \"false\": \"no\"}.get(name, name), None)\\n        if name not in COMMANDS or tool is None:\\n            known = \"\" if re.fullmatch(r\"[\\\\w.-]+\", name) is None else f\" (the practice shell has: {\\', \\'.join(COMMANDS)})\"\\n            raise _Fail(f\"bash: {name}: command not found{known}\", 127)\\n        self.name, self.err = name, err\\n        self.status = tool(args[1:], stdin, write) or 0\\n\\n    # -- words\\n    def part(self, part):\\n        kind, text, _ = part\\n        if kind == \"text\":\\n            return text\\n        if kind == \"var\":\\n            return str(self.status) if text == \"?\" else self.vars.get(text, \"\")\\n        if kind == \"sum\":\\n            sums = re.sub(r\"\\\\$?([A-Za-z_]\\\\w*)\", lambda m: self.vars.get(m.group(1)) or \"0\", text)\\n            if not re.fullmatch(r\"[\\\\d\\\\s+*/%()-]+\", sums):\\n                raise _Fail(f\"bash: can\\'t work out $(({text}))\", 1)\\n            return str(int(eval(sums.replace(\"/\", \"//\"))))  # digits and operators only, checked above\\n        out = []\\n        before = dict(self.vars)\\n        try:\\n            self.block(_Parser(text).block(), _In(), out.append)\\n        except _Exit:\\n            pass\\n        self.vars = before\\n        return \"\".join(out).rstrip(\"\\\\n\")\\n\\n    def text(self, word):\\n        return \"\".join(self.part(p) for p in word.parts)\\n\\n    def expand(self, word):\\n        \"\"\"One word as typed can become several (a variable with spaces, *.cfg) or none.\"\"\"\\n        out, now, started = [], \"\", False\\n        magic = \"\"  # the same text as a glob pattern, with quoted characters made ordinary\\n        for p in word.parts:\\n            value, quoted = self.part(p), p[2]\\n            if quoted or p[0] == \"text\":\\n                now += value\\n                magic += glob.escape(value) if quoted else value\\n                started = started or quoted or bool(value)\\n                continue\\n            bits = re.split(r\"\\\\s+\", value)\\n            for i, bit in enumerate(bits):\\n                if i and (now or started):\\n                    out.append((now, magic))\\n                    now, magic, started = \"\", \"\", False\\n                now += bit\\n                magic += bit\\n                started = started or bool(bit)\\n        if started or now:\\n            out.append((now, magic))\\n        final = []\\n        for text, pattern in out:\\n            found = sorted(glob.glob(pattern)) if re.search(r\"[*?\\\\[]\", re.sub(r\"\\\\[[*?\\\\[]\\\\]\", \"\", pattern)) else []\\n            final += found or [text]\\n        return final\\n\\n    # -- files\\n    def read(self, name, path):\\n        try:\\n            with open(path, encoding=\"utf-8\", newline=\"\") as fh:\\n                return fh.read()\\n        except OSError as e:\\n            raise _Fail(f\"{name}: {path}: {e.strerror}\", 2 if name in (\"grep\", \"sort\", \"awk\") else 1)\\n\\n    def inputs(self, files, stdin):\\n        \"\"\"(file name, text) for each file, or what came down the pipe. A missing file is reported and skipped.\"\"\"\\n        if not files:\\n            return [(\"\", stdin.rest())]\\n        out = []\\n        for f in files:\\n            try:\\n                out.append((f, stdin.rest() if f == \"-\" else self.read(self.name, f)))\\n            except _Fail as e:\\n                self.err(f\"{e}\\\\n\")\\n                self.missing = e.status\\n        return out\\n\\n    def all(self, files, stdin):\\n        return \"\".join(t if t.endswith(\"\\\\n\") or not t else t + \"\\\\n\" for _, t in self.inputs(files, stdin))\\n\\n    missing = 0\\n\\n    def result(self, status=0):\\n        status, self.missing = self.missing or status, 0\\n        return status\\n\\n    # -- commands\\n    def do_ok(self, args, stdin, write):\\n        return 0\\n\\n    def do_no(self, args, stdin, write):\\n        return 1\\n\\n    def do_echo(self, args, stdin, write):\\n        end = \"\\\\n\"\\n        if args and args[0] == \"-n\":\\n            args, end = args[1:], \"\"\\n        write(\" \".join(args) + end)\\n\\n    def do_printf(self, args, stdin, write):\\n        if not args:\\n            raise _Fail(\"printf: usage: printf format [values]\")\\n        form = args[0].replace(\"\\\\\\\\n\", \"\\\\n\").replace(\"\\\\\\\\t\", \"\\\\t\")\\n        spots = len(re.findall(r\"%[-\\\\d]*[sd]\", form))\\n        values = args[1:]\\n        while True:\\n            now, values = values[:spots], values[spots:]\\n            it = iter(now + [\"\"] * (spots - len(now)))\\n            write(re.sub(r\"%([-\\\\d]*)[sd]\", lambda m: f\"%{m.group(1)}s\" % next(it), form).replace(\"%%\", \"%\"))\\n            if not values or not spots:\\n                return\\n\\n    def do_cat(self, args, stdin, write):\\n        got, files = _options(\"cat\", args, \"n\")\\n        text = \"\".join(t for _, t in self.inputs(files, stdin))\\n        write(\"\".join(f\"{i:>6}\\\\t{l}\\\\n\" for i, l in enumerate(_lines(text), 1)) if \"n\" in got else text)\\n        return self.result()\\n\\n    def do_ls(self, args, stdin, write):\\n        got, files = _options(\"ls\", args, \"1a\")\\n        out = []\\n        for f in files or [\".\"]:\\n            if os.path.isdir(f):\\n                out += sorted(n for n in os.listdir(f) if \"a\" in got or not n.startswith(\".\"))\\n            elif os.path.exists(f):\\n                out.append(f)\\n            else:\\n                self.err(f\"ls: cannot access \\'{f}\\': No such file or directory\\\\n\")\\n                self.missing = 2\\n        write(\"\".join(n + \"\\\\n\" for n in out))\\n        return self.result()\\n\\n    def do_grep(self, args, stdin, write):\\n        got, rest = _options(\"grep\", args, \"vEiqnowcLlhFrsH\", \"e\", {\"invert-match\": \"v\", \"extended-regexp\": \"E\", \"ignore-case\": \"i\", \"quiet\": \"q\", \"count\": \"c\", \"line-number\": \"n\"})\\n        patterns = got.get(\"e\") or rest[:1]\\n        files = rest if \"e\" in got else rest[1:]\\n        if not patterns:\\n            raise _Fail(\"grep: needs a pattern: grep PATTERN FILE\")\\n        if \"r\" in got:\\n            files = [f for top in files or [\".\"] for f in _walk(top) if os.path.isfile(f)]\\n        parts = [re.escape(p) if \"F\" in got else to_python(p, \"E\" in got) for p in patterns]\\n        source = \"|\".join(f\"(?:{p})\" for p in parts)\\n        if \"w\" in got:\\n            source = rf\"(?<!\\\\w)(?:{source})(?!\\\\w)\"\\n        try:\\n            pattern = re.compile(source, re.I if \"i\" in got else 0)\\n        except re.error as e:\\n            raise _Fail(f\"grep: this pattern can\\'t be read: {e.msg}\")\\n        many = (len(files) > 1 or \"r\" in got or \"H\" in got) and \"h\" not in got\\n        hit = False\\n        if self.writing in files:\\n            raise _Fail(f\"grep: {self.writing}: input file is also the output\")\\n        for name, text in self.inputs(files, stdin):\\n            lead = f\"{name}:\" if many else \"\"\\n            lines = [(n, l) for n, l in enumerate(_lines(text), 1) if bool(pattern.search(l)) != (\"v\" in got)]\\n            hit = hit or bool(lines) != (\"L\" in got)\\n            if \"q\" in got:\\n                continue\\n            if \"l\" in got or \"L\" in got:\\n                if bool(lines) == (\"l\" in got):\\n                    write(name + \"\\\\n\")\\n            elif \"c\" in got:\\n                write(f\"{lead}{len(lines)}\\\\n\")\\n            else:\\n                for n, l in lines:\\n                    lead_n = lead + (f\"{n}:\" if \"n\" in got else \"\")\\n                    found = [m.group() for m in pattern.finditer(l) if m.group()] if \"o\" in got and \"v\" not in got else [] if \"o\" in got else [l]\\n                    write(\"\".join(f\"{lead_n}{f}\\\\n\" for f in found))\\n        status, self.missing = self.missing, 0\\n        return 0 if hit and \"q\" in got else status or int(not hit)\\n\\n    def do_awk(self, args, stdin, write):\\n        got, rest = _options(\"awk\", args, \"\", \"F\")\\n        if not rest:\\n            raise _Fail(\"awk: needs a program in single quotes: awk \\'{print $1}\\' FILE\")\\n        sep = got.get(\"F\", [None])[-1]\\n        sep = None if sep == \" \" else \"\\\\t\" if sep in (\"\\\\\\\\t\", \"t\") else sep\\n        program = _Awk(rest[0], sep)\\n        program.run(self.all(rest[1:], stdin), write)\\n        return self.result()\\n\\n    def do_sort(self, args, stdin, write):\\n        got, files = _options(\"sort\", args, \"rnuV\", \"kt\")\\n        lines = _lines(self.all(files, stdin))\\n        num = lambda s: float(m.group()) if (m := re.match(r\"\\\\s*-?\\\\d*\\\\.?\\\\d+\", s)) else 0.0\\n        numeric, reverse = \"n\" in got, \"r\" in got\\n        keys = []\\n        for k in got.get(\"k\", []):\\n            m = re.fullmatch(r\"(\\\\d+)([nr]*)(?:,(\\\\d+)([nr]*))?\", k)\\n            if not m:\\n                raise _Fail(f\"sort: this practice shell can\\'t read the key {k}\")\\n            flags = m.group(2) + (m.group(4) or \"\")\\n            keys.append((int(m.group(1)), int(m.group(3)) if m.group(3) else None, \"n\" in flags or (numeric and not flags), \"r\" in flags or (reverse and not flags)))\\n        sep = got.get(\"t\", [None])[-1]\\n\\n        def field(line, first, last):\\n            if sep is None:\\n                parts = re.findall(r\"\\\\s*\\\\S+\", line)\\n                return \"\".join(parts[first - 1:last])\\n            return sep.join(line.split(sep)[first - 1:last])\\n\\n        if \"V\" in got:\\n            lines.sort(key=lambda l: [(1, int(b), \"\") if b.isdigit() else (0, 0, b) for b in re.split(r\"(\\\\d+)\", l) if b], reverse=reverse)\\n        elif keys:\\n            lines.sort(reverse=reverse)\\n            for first, last, n, r in reversed(keys):\\n                lines.sort(key=lambda l: num(field(l, first, last)) if n else field(l, first, last), reverse=r)\\n        else:\\n            lines.sort(reverse=reverse)\\n            if numeric:\\n                lines.sort(key=num, reverse=reverse)\\n        if \"u\" in got:\\n            seen, kept = set(), []\\n            for l in lines:\\n                k = tuple(num(field(l, f, t)) if n else field(l, f, t) for f, t, n, _ in keys) or (num(l) if numeric else l)\\n                if k not in seen:\\n                    seen.add(k)\\n                    kept.append(l)\\n            lines = kept\\n        write(\"\".join(l + \"\\\\n\" for l in lines))\\n        return self.result()\\n\\n    def do_uniq(self, args, stdin, write):\\n        got, files = _options(\"uniq\", args, \"cdu\")\\n        runs = []\\n        for l in _lines(self.all(files, stdin)):\\n            if runs and runs[-1][1] == l:\\n                runs[-1][0] += 1\\n            else:\\n                runs.append([1, l])\\n        for n, l in runs:\\n            if (\"d\" in got and n < 2) or (\"u\" in got and n > 1):\\n                continue\\n            write(f\"{n:>7} {l}\\\\n\" if \"c\" in got else l + \"\\\\n\")\\n        return self.result()\\n\\n    def do_wc(self, args, stdin, write):\\n        got, files = _options(\"wc\", args, \"lwc\")\\n        want = [k for k in \"lwc\" if k in got] or list(\"lwc\")\\n        rows = [({\"l\": t.count(\"\\\\n\"), \"w\": len(t.split()), \"c\": len(t.encode())}, n) for n, t in self.inputs(files, stdin)]\\n        if len(rows) > 1:\\n            rows.append(({k: sum(r[0][k] for r in rows) for k in \"lwc\"}, \"total\"))\\n        width = 1 if len(want) == 1 and len(rows) == 1 else 7 if not files else len(str(sum(r[0][\"c\"] for r in rows[:len(files)])))\\n        for counts, name in rows:\\n            write(\" \".join(f\"{counts[k]:>{width}}\" for k in want) + (f\" {name}\" if name else \"\") + \"\\\\n\")\\n        return self.result()\\n\\n    def ends(self, name, args, stdin, write):\\n        if args and re.fullmatch(r\"-\\\\d+\", args[0]):\\n            args = [\"-n\", args[0][1:], *args[1:]]\\n        got, files = _options(name, args, \"\", \"n\")\\n        n = got.get(\"n\", [\"10\"])[-1]\\n        if not re.fullmatch(r\"[+-]?\\\\d+\", n):\\n            raise _Fail(f\"{name}: invalid number of lines: \\'{n}\\'\", 1)\\n        inputs = self.inputs(files, stdin)\\n        for i, (f, text) in enumerate(inputs):\\n            if len(files) > 1:\\n                write((\"\\\\n\" if i else \"\") + f\"==> {f} <==\\\\n\")\\n            lines = text.splitlines(keepends=True)\\n            k = int(n)\\n            if name == \"head\":\\n                write(\"\".join(lines[:k]))\\n            else:\\n                write(\"\".join(lines[k - 1 if k else 0:] if n[0] == \"+\" else lines[-abs(k):] if k else []))\\n        return self.result()\\n\\n    def do_head(self, args, stdin, write):\\n        return self.ends(\"head\", args, stdin, write)\\n\\n    def do_tail(self, args, stdin, write):\\n        return self.ends(\"tail\", args, stdin, write)\\n\\n    def do_cut(self, args, stdin, write):\\n        got, files = _options(\"cut\", args, \"s\", \"dfc\")\\n        if \"f\" not in got and \"c\" not in got:\\n            raise _Fail(\"cut: say which fields you want, like -f1\", 1)\\n        want = set()\\n        for bit in (got.get(\"f\") or got.get(\"c\"))[-1].split(\",\"):\\n            m = re.fullmatch(r\"(\\\\d*)(-?)(\\\\d*)\", bit)\\n            if not m or not bit.strip(\"-\"):\\n                raise _Fail(f\"cut: invalid field: \\'{bit}\\'\", 1)\\n            first = int(m.group(1) or 1)\\n            want |= set(range(first, (int(m.group(3)) if m.group(3) else 500 if m.group(2) else first) + 1))\\n        sep = got.get(\"d\", [\"\\\\t\"])[-1]\\n        for l in _lines(self.all(files, stdin)):\\n            if \"c\" in got:\\n                write(\"\".join(c for i, c in enumerate(l, 1) if i in want) + \"\\\\n\")\\n            elif sep in l:\\n                write(sep.join(p for i, p in enumerate(l.split(sep), 1) if i in want) + \"\\\\n\")\\n            elif \"s\" not in got:\\n                write(l + \"\\\\n\")\\n        return self.result()\\n\\n    def do_tr(self, args, stdin, write):\\n        got, sets = _options(\"tr\", args, \"ds\")\\n        sets = [re.sub(r\"(.)-(.)\", lambda m: \"\".join(map(chr, range(ord(m.group(1)), ord(m.group(2)) + 1))), s.replace(\"\\\\\\\\n\", \"\\\\n\").replace(\"\\\\\\\\t\", \"\\\\t\")) for s in sets]\\n        text = stdin.rest()\\n        if \"d\" in got:\\n            write(\"\".join(c for c in text if c not in sets[0]))\\n            return\\n        if \"s\" in got and len(sets) == 1:\\n            write(re.sub(\"([\" + re.escape(sets[0]) + \"])\\\\\\\\1+\", r\"\\\\1\", text))\\n            return\\n        if len(sets) != 2:\\n            raise _Fail(\"tr: needs two sets of characters: tr \\'a-z\\' \\'A-Z\\'\", 1)\\n        a, b = sets\\n        write(text.translate(str.maketrans(a, (b + b[-1] * len(a))[: len(a)])))\\n\\n    def do_seq(self, args, stdin, write):\\n        try:\\n            nums = [int(a) for a in args]\\n            first, step, last = (1, 1, nums[0]) if len(nums) == 1 else (nums[0], 1, nums[1]) if len(nums) == 2 else nums\\n        except (ValueError, IndexError):\\n            raise _Fail(\"seq: give it whole numbers, like seq 1 10\", 1)\\n        write(\"\".join(f\"{n}\\\\n\" for n in range(first, last + (1 if step > 0 else -1), step)))\\n\\n    def do_sleep(self, args, stdin, write):\\n        return 0  # nothing here is worth waiting for\\n\\n    def do_date(self, args, stdin, write):\\n        if len(args) > 1 or (args and not args[0].startswith(\"+\")):\\n            raise _Fail(\"date: this practice shell has date and date +FORMAT, like date +%F\", 1)\\n        now = datetime.datetime.now()\\n        form = args[0][1:] if args else \"%a %b %e %H:%M:%S UTC %Y\"\\n        write(now.strftime(form.replace(\"%F\", \"%Y-%m-%d\").replace(\"%T\", \"%H:%M:%S\")) + \"\\\\n\")\\n\\n    def do_read(self, args, stdin, write):\\n        _, names = _options(\"read\", args, \"r\")\\n        line = stdin.line()\\n        names = names or [\"REPLY\"]\\n        parts = (line or \"\").strip().split(None, len(names) - 1)\\n        for i, n in enumerate(names):\\n            self.set(n, parts[i] if i < len(parts) else \"\", log=line is not None)\\n        return int(line is None)\\n\\n    def do_test(self, args, stdin, write):\\n        closer = {\"[\": \"]\", \"[[\": \"]]\"}.get(self.name)\\n        if closer:\\n            if not args or args[-1] != closer:\\n                raise _Fail(f\"bash: [: missing `{closer}\\'\")\\n            args = args[:-1]\\n        negate = bool(args) and args[0] == \"!\"\\n        args = args[1:] if negate else args\\n        if not args:\\n            ok = False\\n        elif len(args) == 1:\\n            ok = bool(args[0])\\n        elif len(args) == 2:\\n            tests = {\"-f\": os.path.isfile, \"-d\": os.path.isdir, \"-e\": os.path.exists, \"-z\": lambda s: not s, \"-n\": bool,\\n                     \"-s\": lambda p: os.path.exists(p) and os.path.getsize(p) > 0}\\n            if args[0] not in tests:\\n                raise _Fail(f\"bash: {self.name}: {args[0]}: unary operator expected\")\\n            ok = tests[args[0]](args[1])\\n        elif len(args) == 3 and args[1] in (\"=\", \"==\", \"!=\"):\\n            ok = (args[0] == args[2]) != (args[1] == \"!=\")\\n        elif len(args) == 3 and args[1] in (\"-eq\", \"-ne\", \"-gt\", \"-ge\", \"-lt\", \"-le\"):\\n            try:\\n                a, b = int(args[0]), int(args[2])\\n            except ValueError:\\n                bad = args[0] if not re.fullmatch(r\"-?\\\\d+\", args[0]) else args[2]\\n                raise _Fail(f\"bash: {self.name}: {bad}: integer expression expected\")\\n            ok = {\"-eq\": a == b, \"-ne\": a != b, \"-gt\": a > b, \"-ge\": a >= b, \"-lt\": a < b, \"-le\": a <= b}[args[1]]\\n        else:\\n            raise _Fail(f\"bash: {self.name}: too many arguments\")\\n        return int(ok == negate)\\n\\n    def do_exit(self, args, stdin, write):\\n        self.status = int(args[0]) if args else self.status\\n        raise _Exit\\n\\n    def do_cp(self, args, stdin, write):\\n        return self.move(\"cp\", args, shutil.copyfile)\\n\\n    def do_mv(self, args, stdin, write):\\n        return self.move(\"mv\", args, os.replace)\\n\\n    def move(self, name, args, how):\\n        _, files = _options(name, args, \"f\")\\n        if len(files) < 2:\\n            raise _Fail(f\"{name}: needs a file and where to put it\", 1)\\n        *sources, target = files\\n        for s in sources:\\n            if not os.path.isfile(s):\\n                raise _Fail(f\"{name}: cannot stat \\'{s}\\': No such file or directory\", 1)\\n            to = os.path.join(target, os.path.basename(s)) if os.path.isdir(target) else target\\n            how(s, to)\\n\\n    def do_rm(self, args, stdin, write):\\n        got, files = _options(\"rm\", args, \"f\")\\n        status = 0\\n        for f in files:\\n            if os.path.isfile(f):\\n                os.remove(f)\\n            elif os.path.isdir(f):\\n                self.err(f\"rm: cannot remove \\'{f}\\': Is a directory\\\\n\")\\n                status = 1\\n            elif \"f\" not in got:\\n                self.err(f\"rm: cannot remove \\'{f}\\': No such file or directory\\\\n\")\\n                status = 1\\n        return status\\n\\n    def do_mkdir(self, args, stdin, write):\\n        got, dirs = _options(\"mkdir\", args, \"p\")\\n        for d in dirs:\\n            try:\\n                os.makedirs(d, exist_ok=\"p\" in got)\\n            except OSError as e:\\n                raise _Fail(f\"mkdir: cannot create directory \\'{d}\\': {e.strerror}\", 1)\\n\\n    def do_touch(self, args, stdin, write):\\n        for f in args:\\n            with open(f, \"a\", encoding=\"utf-8\"):\\n                os.utime(f)\\n\\n    def do_find(self, args, stdin, write):\\n        tops = []\\n        while args and not args[0].startswith(\"-\"):\\n            tops.append(args[0])\\n            args = args[1:]\\n        tests, action = [], None\\n        while args:\\n            flag, args = args[0], args[1:]\\n            if flag == \"-print\":\\n                continue\\n            if flag == \"-delete\":\\n                action = ([\"rm\"], \"+\")\\n                continue\\n            if not args:\\n                raise _Fail(f\"find: missing argument to \\'{flag}\\'\", 1)\\n            v = args[0]\\n            if flag == \"-exec\":\\n                end = next((i for i, a in enumerate(args) if a in (\";\", \"+\")), None)\\n                if end is None:\\n                    raise _Fail(\"find: missing argument to \\'-exec\\'\", 1)\\n                action, args = (args[:end], args[end]), args[end + 1:]\\n                continue\\n            if flag == \"-type\" and v in \"fd\":\\n                tests.append(lambda p, v=v: os.path.isfile(p) if v == \"f\" else os.path.isdir(p))\\n            elif flag == \"-name\":\\n                tests.append(lambda p, v=v: fnmatch.fnmatchcase(os.path.basename(p), v))\\n            elif flag in (\"-mtime\", \"-mmin\") and re.fullmatch(r\"[+-]?\\\\d+\", v):\\n                unit = 86400 if flag == \"-mtime\" else 60\\n                tests.append(lambda p, v=v, unit=unit: _age(p, unit, v))\\n            else:\\n                raise _Fail(f\"find: this practice shell doesn\\'t have {flag} {v}\", 1)\\n            args = args[1:]\\n        found, status = [], 0\\n        for top in tops or [\".\"]:\\n            if not os.path.exists(top):\\n                self.err(f\"find: \\'{top}\\': No such file or directory\\\\n\")\\n                status = 1\\n            found += [p for p in _walk(top) if all(t(p) for t in tests)]\\n        if not action:\\n            write(\"\".join(p + \"\\\\n\" for p in found))\\n            return status\\n        cmd, how = action\\n        if how == \"+\":\\n            if found:\\n                self.call([a for part in cmd for a in (found if part == \"{}\" else [part])] + (found if cmd == [\"rm\"] else []), stdin, write, self.err)\\n        else:\\n            for p in found:\\n                self.call([a.replace(\"{}\", p) for a in cmd], stdin, write, self.err)\\n        return status\\n\\n    # -- the network, which is pretend: the question says which ports are open\\n    def do_nc(self, args, stdin, write):\\n        got, rest = _options(\"nc\", args, \"zv\", \"w\")\\n        if \"z\" not in got or len(rest) != 2:\\n            raise _Fail(\"nc: this practice shell has nc -z HOST PORT, which only tests a port\", 1)\\n        ok = (rest[0], int(rest[1])) in self.open_ports\\n        if \"v\" in got:\\n            self.err(f\"Connection to {rest[0]} {rest[1]} port [tcp/*] succeeded!\\\\n\" if ok else f\"nc: connect to {rest[0]} port {rest[1]} (tcp) failed: Connection refused\\\\n\")\\n        return int(not ok)\\n\\n    def do_netstat(self, args, stdin, write):\\n        got, _ = _options(\"netstat\", args, \"tuln\")\\n        write(\"Active Internet connections (only servers)\\\\n\" if \"l\" in got else \"Active Internet connections (w/o servers)\\\\n\")\\n        write(\"Proto Recv-Q Send-Q Local Address           Foreign Address         State\\\\n\")\\n        for proto, local, foreign, state in self.listening:\\n            if (state == \"LISTEN\") != (\"l\" in got) or not ({\"t\", \"u\"} & set(got) <= {proto[0]} or proto[0] in got):\\n                continue\\n            if \"n\" not in got:\\n                local, foreign = (re.sub(r\":(\\\\d+)$\", lambda m: \":\" + SERVICES.get(m.group(1), m.group(1)), a) for a in (local, foreign))\\n            write(f\"{proto:<5} {0:>6} {0:>6} {local:<23} {foreign:<23} {state}\\\\n\")\\n\\n\\nSERVICES = {\"22\": \"ssh\", \"80\": \"http\", \"443\": \"https\", \"179\": \"bgp\", \"53\": \"domain\", \"123\": \"ntp\", \"161\": \"snmp\"}\\n\\n\\ndef _age(path, unit, wanted):\\n    age = int((time.time() - os.path.getmtime(path)) // unit)\\n    n = int(wanted.lstrip(\"+-\"))\\n    return age > n if wanted[0] == \"+\" else age < n if wanted[0] == \"-\" else age == n\\n\\n\\ndef _walk(top):\\n    yield top\\n    if os.path.isdir(top):\\n        for name in sorted(os.listdir(top)):\\n            yield from _walk(os.path.join(top, name))\\n\\n\\nCOMMANDS = [\\n    \"awk\", \"cat\", \"cp\", \"cut\", \"date\", \"echo\", \"exit\", \"false\", \"find\", \"grep\", \"head\", \"ls\", \"mkdir\", \"mv\", \"nc\", \"netstat\", \"printf\", \"read\",\\n    \"rm\", \"seq\", \"sleep\", \"sort\", \"tail\", \"test\", \"[\", \"[[\", \"touch\", \"tr\", \"true\", \"uniq\", \"wc\",\\n]\\n')\n",
  "units": [
   {
    "id": "access",
@@ -4342,6 +4342,1151 @@
       "<code>return x</code> ends the function and hands x back to whoever called it.",
       "<code>print(x)</code> shows x on screen.",
       "<code>delete_site(...)</code> runs the function called delete_site, defined on this page."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shell",
+   "title": "Linux shell",
+   "host": "sh-01",
+   "lessons": [
+    {
+     "id": "sh-l01",
+     "title": "Find lines with grep",
+     "minutes": 8,
+     "steps": [
+      {
+       "id": "sh-l01-explain",
+       "body": "<p>SONiC and Cumulus switches are Linux machines. Log in and you get a <b>shell</b>: you type a command, it prints an answer. For a quick question about a file, one shell command often does the job of a whole script.</p><p>A command is a name followed by what it should work on, with spaces between. Extra words that start with a dash are <b>options</b> that change what it does.</p><ul><li><code>cat ports.txt</code> prints the whole file.</li><li><code>grep down ports.txt</code> prints only the lines that contain <code>down</code>.</li></ul><p>Look at the last three lines below. grep finds the word <b>anywhere</b> in the line, so <code>admin-down</code> counts too.</p><p>This unit runs in a practice shell on your phone. It behaves like Linux for every command taught here, and nothing you type can break anything.</p>",
+       "example": "cat ports.txt\necho\ngrep down ports.txt",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n\nEthernet8 down 100G leaf1\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+      },
+      {
+       "id": "sh-l01-predict",
+       "prompt": "What does this print?",
+       "code": "grep -c down ports.txt",
+       "options": [
+        "2",
+        "3",
+        "1"
+       ],
+       "answer": 1,
+       "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+       "note": "<ul><li><code>grep -c word file</code> prints how many lines contain the word, instead of the lines.</li><li>The word can be anywhere in the line, even inside a longer word.</li></ul>",
+       "given": {
+        "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+       },
+       "lang": "shell",
+       "type": "predict",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": []
+      },
+      {
+       "id": "sh-l01-explain2",
+       "body": "<p>The grep options worth knowing by heart:</p><ul><li><code>-v</code> flips it: the lines that <b>don't</b> match.</li><li><code>-c</code> counts the lines.</li><li><code>-i</code> ignores capitals.</li><li><code>-w</code> matches whole words only.</li><li><code>-E</code> lets <code>|</code> mean <b>or</b>, and lets <code>+</code> and <code>( )</code> work as pattern symbols too.</li></ul><p>You can join them: <code>-vE</code> is <code>-v</code> and <code>-E</code> together.</p><p>Put the pattern in single quotes when it has spaces or symbols. Without quotes, the shell would treat <code>|</code> as its own symbol before grep saw it.</p>",
+       "example": "echo 'Not 100G:'\ngrep -v 100G ports.txt\necho 'spine2 or none:'\ngrep -E 'spine2|none' ports.txt",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "Not 100G:\nEthernet0 up 400G spine1\nEthernet4 up 400G spine2\nspine2 or none:\nEthernet4 up 400G spine2\nEthernet16 admin-down 100G none\n"
+      },
+      {
+       "id": "sh-l01-tapfill",
+       "prompt": "Print the lines for leaf1 and leaf3, and no others.",
+       "code": "grep {0} '{1}' ports.txt",
+       "tokens": [
+        "-v",
+        "-E",
+        "leaf1|leaf3",
+        "leaf1 leaf3"
+       ],
+       "answer": [
+        "-E",
+        "leaf1|leaf3"
+       ],
+       "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+       "note": "<ul><li>With <code>grep -E</code>, <code>|</code> in the pattern means or. Without it, grep looks for a real <code>|</code> character.</li><li><code>grep -v</code> prints the lines that don't match.</li></ul>",
+       "given": {
+        "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+       },
+       "lang": "shell",
+       "type": "tap_fill",
+       "names_heading": "What each name holds once the blanks are right",
+       "names": [],
+       "pieces": [
+        "Quotes keep a pattern in one piece, so the shell passes it on as it is."
+       ]
+      },
+      {
+       "id": "sh-l01-bug",
+       "prompt": "This should print only the line that is neither 100G nor linked to spine2, but it prints every line of the file. Tap the broken line.",
+       "code": "echo 'What is left:'\ngrep -v '100G|spine2' ports.txt\necho done",
+       "bug_line": 1,
+       "fixed_line": "grep -vE '100G|spine2' ports.txt",
+       "explanation": "Without -E, grep looks for the exact text 100G|spine2, bar included. No line has that, so -v keeps them all.",
+       "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+       "note": "<ul><li><code>grep -v pattern file</code> prints the lines that don't match.</li><li><code>|</code> means or only when grep has the option <code>-E</code>. Otherwise it's an ordinary character.</li></ul>",
+       "given": {
+        "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+       },
+       "lang": "shell",
+       "type": "spot_bug",
+       "names_heading": "What each name should hold once the bug is fixed",
+       "names": [],
+       "pieces": [
+        "<code>echo words</code> prints the words.",
+        "Quotes keep a pattern in one piece, so the shell passes it on as it is.",
+        "<code>grep -E</code> turns on the full pattern symbols, such as <code>|</code> for or."
+       ]
+      },
+      {
+       "id": "sh-l01-code",
+       "prompt": "<p>Print how many ports are <b>not</b> connected to a spine, using one grep command. The answer is one number, and it must still be right if the file changes.</p>",
+       "starter": "# your command here\n",
+       "solution": "grep -vc spine ports.txt\n",
+       "checks": "check(\"what it prints\", out, \"4\")\nwith open(\"ports.txt\", \"a\") as f:\n    f.write(\"Ethernet24 up 100G leaf4\\nEthernet28 up 400G spine3\\n\")\ncheck(\"after a leaf and a spine are added\", again(), \"5\")\n",
+       "hints": [
+        "Spine ports have the word spine in the line. Which option gives you the lines without it?",
+        "Start with grep -v spine ports.txt and look at what it prints. Then add the option that counts."
+       ],
+       "alternatives": [
+        "grep -v spine ports.txt | wc -l\n"
+       ],
+       "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+       "note": "<ul><li><code>grep -v</code> picks lines that don't match and <code>grep -c</code> counts lines. Join two options like this: <code>-xy</code>.</li></ul>",
+       "given": {
+        "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+       },
+       "lang": "shell",
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "A line that starts with <code>#</code> is a note for people. The shell skips it."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "sh-l02",
+     "title": "Join commands with pipes",
+     "minutes": 8,
+     "steps": [
+      {
+       "id": "sh-l02-explain",
+       "body": "<p>Each shell command does one small job. The <b>pipe</b>, <code>|</code>, joins them: what the left command prints becomes what the right one reads.</p><ul><li><code>wc -l</code> counts lines.</li><li><code>head -n 2</code> keeps the first 2 lines.</li><li><code>tail -n 2</code> keeps the last 2 lines.</li></ul><p>Build a long command one pipe at a time. Run the first part, look at what comes out, then add the next.</p><p>Only the first command needs the file name. The ones after a pipe read what they're sent.</p>",
+       "example": "grep 100G ports.txt\necho\ngrep 100G ports.txt | wc -l",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "Ethernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n\n4\n"
+      },
+      {
+       "id": "sh-l02-predict",
+       "prompt": "What does this print?",
+       "code": "head -n 3 ports.txt | tail -n 1",
+       "options": [
+        "Ethernet20 down 100G leaf3",
+        "Ethernet0 up 400G spine1",
+        "Ethernet8 down 100G leaf1"
+       ],
+       "answer": 2,
+       "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+       "note": "<ul><li><code>head -n 3</code> keeps the first 3 lines and <code>tail -n 1</code> keeps the last 1.</li><li><code>|</code> sends what the left command prints into the right one.</li></ul>",
+       "given": {
+        "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+       },
+       "lang": "shell",
+       "type": "predict",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": []
+      },
+      {
+       "id": "sh-l02-reorder",
+       "prompt": "Put the lines in order so they print how many 100G ports are up. It should print 1.",
+       "lines": [
+        "cat ports.txt |",
+        "grep 100G |",
+        "grep -v down |",
+        "wc -l"
+       ],
+       "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+       "note": "<ul><li>A line that ends in <code>|</code> carries on with the next line, so this is one long command.</li><li><code>cat</code> prints the file, and <code>wc -l</code> counts the lines it's sent.</li><li><code>grep -v down</code> drops every line that contains down.</li></ul>",
+       "given": {
+        "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+       },
+       "lang": "shell",
+       "type": "reorder",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": []
+      },
+      {
+       "id": "sh-l02-another",
+       "prompt": "Which of these print the same as the first command?",
+       "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+       "target": "output",
+       "reference": "grep -c leaf ports.txt",
+       "variants": [
+        {
+         "code": "grep leaf ports.txt | wc -l",
+         "same": true,
+         "why": "grep passes on the 3 matching lines and wc counts them."
+        },
+        {
+         "code": "cat ports.txt | grep -c leaf",
+         "same": true,
+         "why": "grep reads the lines from the pipe instead of opening the file itself."
+        },
+        {
+         "code": "wc -l ports.txt | grep leaf",
+         "same": false,
+         "why": "This counts first, giving one line, 6 ports.txt. That line has no leaf in it, so nothing is printed."
+        }
+       ],
+       "when_to_use": "Use grep -c for a plain count. Use wc -l when the lines went through other commands first.",
+       "note": "<ul><li><code>grep -c word</code> counts the lines that contain the word.</li><li><code>wc -l</code> counts all the lines it's given. With a file name it prints the name after the number.</li></ul>",
+       "given": {
+        "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+       },
+       "lang": "shell",
+       "type": "another_way",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "<code>|</code> (a pipe) sends what the left command prints into the right one.",
+        "<code>cat file</code> prints a whole file."
+       ],
+       "result": "3"
+      },
+      {
+       "id": "sh-l02-code",
+       "prompt": "<p>How many times did a <b>bgp</b> session on <b>leaf1</b> go <b>Down</b>? Print the number. It must still be right when new lines are added to the log.</p>",
+       "starter": "# your command here\n",
+       "solution": "grep leaf1 switch.log | grep bgp | grep -c Down\n",
+       "checks": "check(\"what it prints\", out.strip(), \"3\")\nwith open(\"switch.log\", \"a\") as f:\n    f.write(\"08:11 leaf1 bgp 10.0.0.1 Up\\n08:12 leaf1 bgp 10.0.0.5 Down\\n08:13 leaf4 bgp 10.0.0.7 Down\\n\")\ncheck(\"after three new lines, one of them a match\", again().strip(), \"4\")\n",
+       "hints": [
+        "Begin with grep leaf1 switch.log and look at what's left. Which words do you still need to filter on?",
+        "Add a pipe and a grep for each extra word. The last step counts: grep -c, or wc -l."
+       ],
+       "alternatives": [
+        "grep 'leaf1 bgp .* Down' switch.log | wc -l\n"
+       ],
+       "setup": "import pathlib\npathlib.Path('switch.log').write_text('08:01 leaf1 bgp 10.0.0.1 Down\\n08:02 leaf1 link Ethernet8 Down\\n08:02 leaf2 bgp 10.0.0.3 Down\\n08:03 leaf1 bgp 10.0.0.1 Up\\n08:05 leaf1 bgp 10.0.0.1 Down\\n08:06 leaf3 link Ethernet4 Down\\n08:07 leaf2 bgp 10.0.0.3 Up\\n08:09 leaf1 bgp 10.0.0.1 Down\\n')\n",
+       "note": "<ul><li>You can use as many pipes as you like. <code>grep word file | grep other</code> keeps lines that contain both words.</li></ul>",
+       "given": {
+        "switch.log": "08:01 leaf1 bgp 10.0.0.1 Down\n08:02 leaf1 link Ethernet8 Down\n08:02 leaf2 bgp 10.0.0.3 Down\n08:03 leaf1 bgp 10.0.0.1 Up\n08:05 leaf1 bgp 10.0.0.1 Down\n08:06 leaf3 link Ethernet4 Down\n08:07 leaf2 bgp 10.0.0.3 Up\n08:09 leaf1 bgp 10.0.0.1 Down\n"
+       },
+       "lang": "shell",
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "A line that starts with <code>#</code> is a note for people. The shell skips it."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "sh-l03",
+     "title": "Pull out columns with awk",
+     "minutes": 10,
+     "steps": [
+      {
+       "id": "sh-l03-explain",
+       "body": "<p>grep picks <b>lines</b>. <code>awk</code> picks <b>columns</b>. It reads the file a line at a time and splits each line at the spaces, like <code>line.split()</code> in Python. You say what to do with the pieces:</p><ul><li><code>$1</code> is the first column, <code>$2</code> the second. It counts from 1, not from 0.</li><li><code>$NF</code> is the last column.</li><li><code>$0</code> is the whole line.</li><li><code>{print $1, $3}</code> prints two columns with a space between.</li></ul><p>The little program goes in <b>single</b> quotes.</p>",
+       "example": "head -n 3 ports.txt\necho\nhead -n 3 ports.txt | awk '{print $1, $3}'",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\n\nEthernet0 400G\nEthernet4 400G\nEthernet8 100G\n"
+      },
+      {
+       "id": "sh-l03-tapfill",
+       "prompt": "Print the rack of each device: rack4, rack4, rack9.",
+       "code": "awk {0} '{print {1}}' devices.csv",
+       "tokens": [
+        "$2",
+        "-F,",
+        "$3",
+        "-c"
+       ],
+       "answer": [
+        "-F,",
+        "$3"
+       ],
+       "setup": "import pathlib\npathlib.Path('devices.csv').write_text('leaf1,SONiC,rack4\\nleaf2,Cumulus,rack4\\nspine1,SONiC,rack9\\n')\n",
+       "note": "<ul><li><code>awk '{print $1}' file</code> prints column 1 of every line. Columns are split at spaces unless you say otherwise.</li><li><code>-F,</code> tells awk to split at commas.</li></ul>",
+       "given": {
+        "devices.csv": "leaf1,SONiC,rack4\nleaf2,Cumulus,rack4\nspine1,SONiC,rack9\n"
+       },
+       "lang": "shell",
+       "type": "tap_fill",
+       "names_heading": "What each name holds once the blanks are right",
+       "names": [],
+       "pieces": [
+        "<code>awk -F,</code> splits columns at commas instead of spaces."
+       ]
+      },
+      {
+       "id": "sh-l03-explain2",
+       "body": "<p>Put a test in front of the braces and awk only runs them on lines that pass:</p><ul><li><code>$2 == \"down\"</code>: column 2 is exactly <code>down</code>. Text goes in double quotes.</li><li><code>$2 &gt; 100</code>: column 2 is a number over 100.</li></ul><p>This is safer than grep when the word could turn up somewhere else in the line. <code>grep down</code> also finds <code>admin-down</code>. The awk test below doesn't.</p><p>awk can add up as well. <code>n += $2</code> adds column 2 to n, which starts at 0. <code>END</code> marks a part that runs once, after the last line.</p>",
+       "example": "awk '$2 == \"down\" {print $1}' ports.txt\necho\ncat errors.txt\necho\nawk '{n += $2} END {print n}' errors.txt",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "Ethernet8\nEthernet20\n\nEthernet0 9\nEthernet4 120\nEthernet8 0\nEthernet12 31\n\n160\n"
+      },
+      {
+       "id": "sh-l03-predict",
+       "prompt": "What does this print?",
+       "code": "awk '$3 == \"400G\" {print $NF}' ports.txt",
+       "options": [
+        "400G\n400G",
+        "spine1\nspine2",
+        "Ethernet0\nEthernet4"
+       ],
+       "answer": 1,
+       "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+       "note": "<ul><li>In awk, <code>$2</code> is column 2 and <code>$NF</code> is the last column.</li><li>The test in front of the braces picks the lines. <code>==</code> means exactly equal.</li></ul>",
+       "given": {
+        "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+       },
+       "lang": "shell",
+       "type": "predict",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "<code>awk 'program' file</code> runs a tiny program on every line. It has already split the line into columns.",
+        "<code>{print $1}</code> prints column 1 of the line.",
+        "<code>$1</code> is column 1, <code>$2</code> is column 2, and so on.",
+        "Quotes keep a pattern in one piece, so the shell passes it on as it is."
+       ]
+      },
+      {
+       "id": "sh-l03-bug",
+       "prompt": "This should print just the port names, but it prints whole lines. Tap the broken line.",
+       "code": "echo \"Port names:\"\nawk \"{print $1}\" ports.txt",
+       "bug_line": 1,
+       "fixed_line": "awk '{print $1}' ports.txt",
+       "explanation": "The double quotes let the shell replace $1 with nothing before awk starts, so awk only sees {print }.",
+       "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+       "note": "<ul><li>In <b>single</b> quotes the shell passes text on untouched. In <b>double</b> quotes it first swaps <code>$1</code> for a variable of its own, which is empty here.</li><li><code>awk '{print}'</code> with nothing after print prints the whole line.</li></ul>",
+       "given": {
+        "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+       },
+       "lang": "shell",
+       "type": "spot_bug",
+       "names_heading": "What each name should hold once the bug is fixed",
+       "names": [],
+       "pieces": [
+        "<code>echo words</code> prints the words."
+       ]
+      },
+      {
+       "id": "sh-l03-code",
+       "prompt": "<p>Print the neighbor (the last column) of every port whose state (column 2) is exactly <code>down</code>. That's <code>leaf1</code> and <code>leaf3</code> here. <code>admin-down</code> ports must not show up.</p>",
+       "starter": "# your command here\n",
+       "solution": "awk '$2 == \"down\" {print $4}' ports.txt\n",
+       "checks": "check(\"what it prints\", out.split(), [\"leaf1\", \"leaf3\"])\nwith open(\"ports.txt\", \"a\") as f:\n    f.write(\"Ethernet24 down 100G leaf4\\nEthernet28 up 400G down1\\n\")\ncheck(\"after two more ports, one of them down\", again().split(), [\"leaf1\", \"leaf3\", \"leaf4\"])\n",
+       "hints": [
+        "The state is column 2. Write the test first, then the braces.",
+        "The shape is awk 'TEST {print COLUMN}' ports.txt. The word down needs double quotes inside the single ones."
+       ],
+       "alternatives": [
+        "grep ' down ' ports.txt | awk '{print $NF}'\n"
+       ],
+       "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+       "note": "<ul><li>In awk, a test before the braces picks lines: <code>awk '$1 == \"x\" {print $2}' file</code>.</li><li>Columns count from 1.</li></ul>",
+       "given": {
+        "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+       },
+       "lang": "shell",
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "A line that starts with <code>#</code> is a note for people. The shell skips it."
+       ]
+      },
+      {
+       "id": "sh-l03-code2",
+       "prompt": "<p>Print the total number of errors in <code>errors.txt</code>, as one number.</p>",
+       "starter": "# your command here\n",
+       "solution": "awk '{n += $2} END {print n}' errors.txt\n",
+       "checks": "check(\"what it prints\", out, \"160\")\nwith open(\"errors.txt\", \"a\") as f:\n    f.write(\"Ethernet16 40\\n\")\ncheck(\"after a port with 40 errors is added\", again(), \"200\")\n",
+       "hints": [
+        "The errors are in column 2. There are two sets of braces: one for every line, and one after END.",
+        "Fill this in: awk '{n += COLUMN} END {print n}' errors.txt"
+       ],
+       "alternatives": [],
+       "setup": "import pathlib\npathlib.Path('errors.txt').write_text('Ethernet0 9\\nEthernet4 120\\nEthernet8 0\\nEthernet12 31\\n')\n",
+       "note": "<ul><li><code>n += $1</code> adds column 1 to a running total. <code>END {print n}</code> prints it once, after the last line.</li></ul>",
+       "given": {
+        "errors.txt (port, errors)": "Ethernet0 9\nEthernet4 120\nEthernet8 0\nEthernet12 31\n"
+       },
+       "lang": "shell",
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "A line that starts with <code>#</code> is a note for people. The shell skips it."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "sh-l04",
+     "title": "Count and rank",
+     "minutes": 9,
+     "steps": [
+      {
+       "id": "sh-l04-explain",
+       "body": "<p>\"Which switch logs the most?\" The shell answers that kind of question with one chain:</p><ul><li><code>awk '{print $2}'</code> keeps just the column you want to count.</li><li><code>sort</code> brings the same values next to each other.</li><li><code>uniq -c</code> turns each run of equal lines into one, with a count in front.</li><li><code>sort -rn</code> puts the biggest number first.</li></ul><p>The first <code>sort</code> matters, because <code>uniq</code> only compares a line with the one just above it.</p><p>It's the shell's version of <code>Counter</code> in Python.</p>",
+       "example": "cat switch.log\necho\nawk '{print $2}' switch.log | sort | uniq -c | sort -rn",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "08:01 leaf1 bgp 10.0.0.1 Down\n08:02 leaf1 link Ethernet8 Down\n08:02 leaf2 bgp 10.0.0.3 Down\n08:03 leaf1 bgp 10.0.0.1 Up\n08:05 leaf1 bgp 10.0.0.1 Down\n08:06 leaf3 link Ethernet4 Down\n08:07 leaf2 bgp 10.0.0.3 Up\n08:09 leaf1 bgp 10.0.0.1 Down\n\n      5 leaf1\n      2 leaf2\n      1 leaf3\n"
+      },
+      {
+       "id": "sh-l04-predict",
+       "prompt": "There are 3 different switches in the log, but the sort is missing. What does this print?",
+       "code": "awk '{print $2}' switch.log | uniq | wc -l",
+       "options": [
+        "3",
+        "8",
+        "6"
+       ],
+       "answer": 2,
+       "setup": "import pathlib\npathlib.Path('switch.log').write_text('08:01 leaf1 bgp 10.0.0.1 Down\\n08:02 leaf1 link Ethernet8 Down\\n08:02 leaf2 bgp 10.0.0.3 Down\\n08:03 leaf1 bgp 10.0.0.1 Up\\n08:05 leaf1 bgp 10.0.0.1 Down\\n08:06 leaf3 link Ethernet4 Down\\n08:07 leaf2 bgp 10.0.0.3 Up\\n08:09 leaf1 bgp 10.0.0.1 Down\\n')\n",
+       "note": "<ul><li><code>uniq</code> drops a line only when it's the same as the line just above it.</li><li><code>awk '{print $2}'</code> prints column 2, the switch name, and <code>wc -l</code> counts lines.</li></ul>",
+       "given": {
+        "switch.log": "08:01 leaf1 bgp 10.0.0.1 Down\n08:02 leaf1 link Ethernet8 Down\n08:02 leaf2 bgp 10.0.0.3 Down\n08:03 leaf1 bgp 10.0.0.1 Up\n08:05 leaf1 bgp 10.0.0.1 Down\n08:06 leaf3 link Ethernet4 Down\n08:07 leaf2 bgp 10.0.0.3 Up\n08:09 leaf1 bgp 10.0.0.1 Down\n"
+       },
+       "lang": "shell",
+       "type": "predict",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "<code>$1</code> is column 1, <code>$2</code> is column 2, and so on.",
+        "<code>|</code> (a pipe) sends what the left command prints into the right one."
+       ]
+      },
+      {
+       "id": "sh-l04-reorder",
+       "prompt": "Put the lines in order so they print the kind of event (column 3) that comes up most, with its count: 6 bgp.",
+       "lines": [
+        "awk '{print $3}' switch.log |",
+        "sort |",
+        "uniq -c |",
+        "sort -rn |",
+        "head -n 1"
+       ],
+       "setup": "import pathlib\npathlib.Path('switch.log').write_text('08:01 leaf1 bgp 10.0.0.1 Down\\n08:02 leaf1 link Ethernet8 Down\\n08:02 leaf2 bgp 10.0.0.3 Down\\n08:03 leaf1 bgp 10.0.0.1 Up\\n08:05 leaf1 bgp 10.0.0.1 Down\\n08:06 leaf3 link Ethernet4 Down\\n08:07 leaf2 bgp 10.0.0.3 Up\\n08:09 leaf1 bgp 10.0.0.1 Down\\n')\n",
+       "note": "<ul><li>A line that ends in <code>|</code> carries on with the next line.</li><li><code>uniq -c</code> counts lines that are next to each other, so they must be sorted first.</li><li><code>sort -rn</code> sorts by the number at the start, biggest first. <code>head -n 1</code> keeps the first line.</li></ul>",
+       "given": {
+        "switch.log": "08:01 leaf1 bgp 10.0.0.1 Down\n08:02 leaf1 link Ethernet8 Down\n08:02 leaf2 bgp 10.0.0.3 Down\n08:03 leaf1 bgp 10.0.0.1 Up\n08:05 leaf1 bgp 10.0.0.1 Down\n08:06 leaf3 link Ethernet4 Down\n08:07 leaf2 bgp 10.0.0.3 Up\n08:09 leaf1 bgp 10.0.0.1 Down\n"
+       },
+       "lang": "shell",
+       "type": "reorder",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "<code>awk 'program' file</code> runs a tiny program on every line. It has already split the line into columns.",
+        "<code>{print $1}</code> prints column 1 of the line.",
+        "<code>$1</code> is column 1, <code>$2</code> is column 2, and so on.",
+        "Quotes keep a pattern in one piece, so the shell passes it on as it is.",
+        "<code>sort -n</code> compares numbers as numbers, so 9 comes before 10."
+       ]
+      },
+      {
+       "id": "sh-l04-tapfill",
+       "prompt": "Print the port with the most errors: Ethernet4 120.",
+       "code": "sort {0} -k2 errors.txt | head -n 1",
+       "tokens": [
+        "-r",
+        "-rn",
+        "-n"
+       ],
+       "answer": [
+        "-rn"
+       ],
+       "setup": "import pathlib\npathlib.Path('errors.txt').write_text('Ethernet0 9\\nEthernet4 120\\nEthernet8 0\\nEthernet12 31\\n')\n",
+       "note": "<ul><li><code>sort -k2</code> sorts by column 2. On its own, sort compares text, so 9 comes after 120.</li><li><code>-n</code> compares numbers as numbers. <code>-r</code> puts the biggest first. You can write both as <code>-rn</code>.</li><li><code>head -n 1</code> keeps only the first line.</li></ul>",
+       "given": {
+        "errors.txt (port, errors)": "Ethernet0 9\nEthernet4 120\nEthernet8 0\nEthernet12 31\n"
+       },
+       "lang": "shell",
+       "type": "tap_fill",
+       "names_heading": "What each name holds once the blanks are right",
+       "names": [],
+       "pieces": [
+        "<code>sort -r</code> reverses the order, so the biggest comes first.",
+        "<code>sort -n</code> compares numbers as numbers, so 9 comes before 10.",
+        "<code>|</code> (a pipe) sends what the left command prints into the right one."
+       ]
+      },
+      {
+       "id": "sh-l04-code",
+       "prompt": "<p>Print the <b>2</b> BGP neighbors that went Down most often, with their counts, worst first. Count only lines with both <code>bgp</code> and <code>Down</code>. The neighbor's address is column 4.</p><p>It should print <code>3 10.0.0.1</code> and then <code>1 10.0.0.3</code>. Extra spaces don't matter.</p>",
+       "starter": "# your command here\n",
+       "solution": "grep bgp switch.log | grep Down | awk '{print $4}' | sort | uniq -c | sort -rn | head -n 2\n",
+       "checks": "def lines(text):\n    return [\" \".join(l.split()) for l in text.splitlines()]\ncheck(\"what it prints\", lines(out), [\"3 10.0.0.1\", \"1 10.0.0.3\"])\nwith open(\"switch.log\", \"a\") as f:\n    f.write(\"08:10 leaf4 bgp 10.0.0.7 Down\\n\" * 5 + \"08:11 leaf4 link Ethernet0 Down\\n\" * 9)\ncheck(\"after 10.0.0.7 goes down 5 times\", lines(again()), [\"5 10.0.0.7\", \"3 10.0.0.1\"])\n",
+       "hints": [
+        "Filter first: two greps, or one awk test. Run that much and check that you see 4 lines.",
+        "Then keep the address: awk '{print $4}'. Then sort and uniq -c to count.",
+        "Finish with sort -rn for biggest first, and head -n 2 for the top two."
+       ],
+       "alternatives": [
+        "awk '$3 == \"bgp\" && $5 == \"Down\" {print $4}' switch.log | sort | uniq -c | sort -rn | head -2\n"
+       ],
+       "setup": "import pathlib\npathlib.Path('switch.log').write_text('08:01 leaf1 bgp 10.0.0.1 Down\\n08:02 leaf1 link Ethernet8 Down\\n08:02 leaf2 bgp 10.0.0.3 Down\\n08:03 leaf1 bgp 10.0.0.1 Up\\n08:05 leaf1 bgp 10.0.0.1 Down\\n08:06 leaf3 link Ethernet4 Down\\n08:07 leaf2 bgp 10.0.0.3 Up\\n08:09 leaf1 bgp 10.0.0.1 Down\\n')\n",
+       "note": "<ul><li>The chain for counting is: pick the column, <code>sort</code>, <code>uniq -c</code>, <code>sort -rn</code>.</li><li><code>grep one file | grep two</code> keeps lines with both words.</li></ul>",
+       "given": {
+        "switch.log": "08:01 leaf1 bgp 10.0.0.1 Down\n08:02 leaf1 link Ethernet8 Down\n08:02 leaf2 bgp 10.0.0.3 Down\n08:03 leaf1 bgp 10.0.0.1 Up\n08:05 leaf1 bgp 10.0.0.1 Down\n08:06 leaf3 link Ethernet4 Down\n08:07 leaf2 bgp 10.0.0.3 Up\n08:09 leaf1 bgp 10.0.0.1 Down\n"
+       },
+       "lang": "shell",
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "A line that starts with <code>#</code> is a note for people. The shell skips it."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "sh-l05",
+     "title": "Did it work?",
+     "minutes": 11,
+     "steps": [
+      {
+       "id": "sh-l05-explain",
+       "body": "<p>Every command leaves behind a number, its <b>exit code</b>. <b>0 means it worked.</b> Anything else means it didn't. The shell keeps the last one in <code>$?</code>.</p><p>grep says 0 when it found a match and 1 when it didn't. Add <code>-q</code> (quiet) and it prints nothing, so it's a pure yes or no question.</p><p>Two symbols act on that answer:</p><ul><li><code>a &amp;&amp; b</code> runs b only if a worked.</li><li><code>a || b</code> runs b only if a failed.</li></ul>",
+       "example": "cat leaf2.cfg\ngrep -q ntp leaf2.cfg\necho $?\ngrep -q ntp leaf1.cfg && echo 'leaf1 has ntp'\ngrep -q ntp leaf2.cfg || echo 'leaf2 has none'",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "hostname leaf2\n1\nleaf1 has ntp\nleaf2 has none\n"
+      },
+      {
+       "id": "sh-l05-predict",
+       "prompt": "What does this print?",
+       "code": "grep -q hostname leaf2.cfg && echo named\ngrep -q ntp leaf2.cfg || echo 'no ntp'",
+       "options": [
+        "named\nno ntp",
+        "named",
+        "hostname leaf2\nnamed\nno ntp"
+       ],
+       "answer": 0,
+       "setup": "import pathlib\npathlib.Path('leaf1.cfg').write_text('hostname leaf1\\nntp server 10.0.0.50\\n')\nimport pathlib\npathlib.Path('leaf2.cfg').write_text('hostname leaf2\\n')\nimport pathlib\npathlib.Path('leaf3.cfg').write_text('hostname leaf3\\nntp server 10.0.0.50\\n')\n",
+       "note": "<ul><li><code>grep -q</code> prints nothing. Its exit code is 0 when it found a match and 1 when it didn't.</li><li><code>&amp;&amp;</code> goes on only after exit code 0, and <code>||</code> only after any other.</li></ul>",
+       "given": {
+        "leaf2.cfg": "hostname leaf2\n"
+       },
+       "lang": "shell",
+       "type": "predict",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "<code>echo words</code> prints the words.",
+        "Quotes keep a pattern in one piece, so the shell passes it on as it is."
+       ]
+      },
+      {
+       "id": "sh-l05-explain2",
+       "body": "<p>To ask the same question of many devices, use a loop. <code>for h in leaf1 leaf2; do ... done</code> runs the lines between once for each name, with that name in the variable <code>h</code>. You read a variable with a dollar sign: <code>$h</code>.</p><p><code>if command; then ... else ... fi</code> looks at the exit code too. The word <code>fi</code> ends it.</p><p>To see if a device answers on a port, use <code>nc -z host port</code>. It connects, sends nothing, and leaves exit code 0 if the port is open. ping can't tell you that: a switch can answer ping while SSH is broken.</p><p>The devices here are pretend, and only leaf1 and leaf3 answer on port 22.</p>",
+       "example": "for h in leaf1 leaf2 leaf3; do\n  nc -z $h 22 && echo \"$h ssh is open\"\ndone",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "leaf1 ssh is open\nleaf3 ssh is open\n"
+      },
+      {
+       "id": "sh-l05-reorder",
+       "prompt": "Put the lines in order so every device gets a line. It should print: leaf1 answers, leaf2 is down, leaf3 answers.",
+       "lines": [
+        "for h in leaf1 leaf2 leaf3; do",
+        "  if nc -z $h 22; then",
+        "    echo \"$h answers\"",
+        "  else",
+        "    echo \"$h is down\"",
+        "  fi",
+        "done"
+       ],
+       "setup": "PORTS = [(\"leaf1\", 22), (\"leaf3\", 22)]\n",
+       "note": "<ul><li><code>for h in ...; do</code> starts the loop and <code>done</code> ends it.</li><li><code>if command; then</code> runs the next line when the command worked. The line after <code>else</code> runs when it didn't. <code>fi</code> ends the if.</li><li><code>nc -z $h 22</code> works when port 22 (SSH) is open.</li></ul>",
+       "given": {
+        "What answers on port 22": "leaf1 yes\nleaf2 no\nleaf3 yes"
+       },
+       "lang": "shell",
+       "type": "reorder",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "h",
+         "what": "text",
+         "value": "leaf1",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>echo words</code> prints the words."
+       ]
+      },
+      {
+       "id": "sh-l05-bug",
+       "prompt": "This should print a warning, because 3 lines contain down and that is more than 2. Instead it stops with: missing `]'. Tap the broken line.",
+       "code": "n=$(grep -c down ports.txt)\nif [ $n -gt 2]; then\n  echo \"$n ports are down\"\nfi",
+       "bug_line": 1,
+       "fixed_line": "if [ $n -gt 2 ]; then",
+       "explanation": "Without the space the shell sees the word 2] and never finds the closing bracket.",
+       "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+       "note": "<ul><li><code>$(command)</code> puts in what the command prints, so <code>n</code> holds the count.</li><li><code>[ $n -gt 2 ]</code> tests whether n is greater than 2. Each bracket is a word of its own, so it needs a space on both sides.</li></ul>",
+       "given": {
+        "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+       },
+       "lang": "shell",
+       "type": "spot_bug",
+       "names_heading": "What each name should hold once the bug is fixed",
+       "names": [
+        {
+         "name": "n",
+         "what": "a number",
+         "value": "3",
+         "more": ""
+        }
+       ],
+       "pieces": [
+        "<code>name=value</code> sets a variable. No spaces around the <code>=</code>.",
+        "<code>grep pattern file</code> prints the lines that contain the pattern.",
+        "<code>grep -c</code> prints how many lines match instead of the lines.",
+        "<code>if command; then ... fi</code> runs the lines between only if the command works. <code>else</code> runs when it doesn't.",
+        "<code>echo words</code> prints the words."
+       ]
+      },
+      {
+       "id": "sh-l05-another",
+       "prompt": "The first command prints the name of every config file with no ntp server line. Which others print the same?",
+       "setup": "import pathlib\npathlib.Path('leaf1.cfg').write_text('hostname leaf1\\nntp server 10.0.0.50\\n')\nimport pathlib\npathlib.Path('leaf2.cfg').write_text('hostname leaf2\\n')\nimport pathlib\npathlib.Path('leaf3.cfg').write_text('hostname leaf3\\nntp server 10.0.0.50\\n')\n",
+       "target": "output",
+       "reference": "grep -L 'ntp server' *.cfg",
+       "variants": [
+        {
+         "code": "for f in *.cfg; do\n  grep -q 'ntp server' $f || echo $f\ndone",
+         "same": true,
+         "why": "The loop asks each file and prints its name when grep finds nothing."
+        },
+        {
+         "code": "grep -lv 'ntp server' *.cfg",
+         "same": false,
+         "why": "This lists files with at least one line that isn't ntp server. Every file has a hostname line, so all three are printed."
+        }
+       ],
+       "when_to_use": "grep -L is the short answer when you only want the names. Use the loop when you want to do more for each file, such as printing your own message.",
+       "note": "<ul><li><code>grep -L pattern files</code> prints the names of files with <b>no</b> match. <code>grep -l</code> prints the names of files <b>with</b> one.</li><li><code>*.cfg</code> stands for every file whose name ends in .cfg.</li><li><code>grep -v</code> matches lines that <b>don't</b> contain the pattern.</li></ul>",
+       "given": {
+        "leaf1.cfg": "hostname leaf1\nntp server 10.0.0.50\n",
+        "leaf2.cfg": "hostname leaf2\n",
+        "leaf3.cfg": "hostname leaf3\nntp server 10.0.0.50\n"
+       },
+       "lang": "shell",
+       "type": "another_way",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "f",
+         "what": "text",
+         "value": "leaf1.cfg",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "Quotes keep a pattern in one piece, so the shell passes it on as it is.",
+        "<code>for x in a b; do ... done</code> runs the lines between once for each word, with that word in x.",
+        "<code>grep -q</code> prints nothing. It only sets the exit code: 0 when a line matched, 1 when none did.",
+        "<code>$name</code> puts in what the variable holds. Quotes around it, <code>\"$name\"</code>, keep it in one piece.",
+        "<code>||</code> runs the next command only if the last one failed.",
+        "<code>echo words</code> prints the words."
+       ],
+       "result": "leaf2.cfg"
+      },
+      {
+       "id": "sh-l05-code",
+       "prompt": "<p>Go through every <code>.cfg</code> file. For each one <b>without</b> an <code>ntp server</code> line, print its name and then <code>needs ntp</code>. Here that's one line: <code>leaf2.cfg needs ntp</code>. A new file dropped in the folder must be checked too, so use <code>*.cfg</code> rather than typing the names.</p>",
+       "starter": "for f in *.cfg; do\n  echo \"$f\"\ndone\n",
+       "solution": "for f in *.cfg; do\n  grep -q 'ntp server' $f || echo \"$f needs ntp\"\ndone\n",
+       "checks": "check(\"what it prints\", out, \"leaf2.cfg needs ntp\")\npathlib.Path(\"spine9.cfg\").write_text(\"hostname spine9\\nntp enabled\\n\")\ncheck(\"after spine9.cfg is added, with no ntp server line\", again(), \"leaf2.cfg needs ntp\\nspine9.cfg needs ntp\")\n",
+       "hints": [
+        "The loop is already there. Replace the echo line with a question about $f, followed by what to do if the answer is no.",
+        "grep -q 'ntp server' $f asks the question. Which symbol runs the next command only when it fails?"
+       ],
+       "alternatives": [
+        "for f in $(grep -L 'ntp server' *.cfg); do\n  echo \"$f needs ntp\"\ndone\n"
+       ],
+       "setup": "import pathlib\npathlib.Path('leaf1.cfg').write_text('hostname leaf1\\nntp server 10.0.0.50\\n')\nimport pathlib\npathlib.Path('leaf2.cfg').write_text('hostname leaf2\\n')\nimport pathlib\npathlib.Path('leaf3.cfg').write_text('hostname leaf3\\nntp server 10.0.0.50\\n')\n",
+       "note": "<ul><li><code>for f in *.cfg; do ... done</code> runs the lines between for every .cfg file, with its name in <code>$f</code>.</li><li><code>grep -q pattern file || command</code> runs the command when the pattern isn't in the file.</li></ul>",
+       "given": {
+        "leaf1.cfg": "hostname leaf1\nntp server 10.0.0.50\n",
+        "leaf2.cfg": "hostname leaf2\n",
+        "leaf3.cfg": "hostname leaf3\nntp server 10.0.0.50\n"
+       },
+       "lang": "shell",
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "f",
+         "what": "text",
+         "value": "leaf1.cfg",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>echo words</code> prints the words."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "sh-l06",
+     "title": "Find old files",
+     "minutes": 8,
+     "steps": [
+      {
+       "id": "sh-l06-explain",
+       "body": "<p>A switch that runs out of disk stops logging, or worse. <code>find</code> walks through a folder and everything under it, and keeps what passes your tests:</p><ul><li><code>-type f</code>: files, not folders.</li><li><code>-name '*.log'</code>: the name ends in .log. Keep the quotes, or the shell may fill in the <code>*</code> itself.</li><li><code>-mtime +30</code>: last changed <b>more than</b> 30 days ago.</li><li><code>-mtime -1</code>: changed in the last day.</li></ul><p>Every test has to pass, so they narrow things down together.</p><p>In the example, <code>logs</code> holds bgp.log (45 days old), link.log (2 days), ntp.log (31 days) and readme.txt (90 days).</p>",
+       "example": "find logs -type f\necho\nfind logs -name '*.log' -mtime +30",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "logs/bgp.log\nlogs/link.log\nlogs/ntp.log\nlogs/readme.txt\n\nlogs/bgp.log\nlogs/ntp.log\n"
+      },
+      {
+       "id": "sh-l06-predict",
+       "prompt": "What does this print?",
+       "code": "find logs -type f -mtime +30 | wc -l",
+       "options": [
+        "2",
+        "3",
+        "4"
+       ],
+       "answer": 1,
+       "setup": "import os, pathlib, time\npathlib.Path(\"logs\").mkdir()\nfor name, days in {'bgp.log': 45, 'link.log': 2, 'ntp.log': 31, 'readme.txt': 90}.items():\n    path = pathlib.Path(\"logs\", name)\n    path.write_text(name)\n    os.utime(path, (time.time() - days * 86400 - 60,) * 2)\n",
+       "note": "<ul><li><code>find logs -type f</code> lists the files in the folder logs, one on each line.</li><li><code>-mtime +30</code> keeps files last changed more than 30 days ago.</li><li><code>wc -l</code> counts lines.</li></ul>",
+       "given": {
+        "In the folder logs": "bgp.log    changed 45 days ago\nlink.log   changed 2 days ago\nntp.log    changed 31 days ago\nreadme.txt changed 90 days ago\n"
+       },
+       "lang": "shell",
+       "type": "predict",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "<code>|</code> (a pipe) sends what the left command prints into the right one."
+       ]
+      },
+      {
+       "id": "sh-l06-bug",
+       "prompt": "This should list the .log files not changed for more than 7 days. It prints no files at all. Tap the broken line.",
+       "code": "echo 'Old logs:'\nfind logs -name '*.log' -mtime 7",
+       "bug_line": 1,
+       "fixed_line": "find logs -name '*.log' -mtime +7",
+       "explanation": "Without the +, find looks for files changed exactly 7 days ago, and there are none.",
+       "setup": "import os, pathlib, time\npathlib.Path(\"logs\").mkdir()\nfor name, days in {'bgp.log': 45, 'link.log': 2, 'ntp.log': 31, 'readme.txt': 90}.items():\n    path = pathlib.Path(\"logs\", name)\n    path.write_text(name)\n    os.utime(path, (time.time() - days * 86400 - 60,) * 2)\n",
+       "note": "<ul><li><code>-mtime</code> counts whole days since the file last changed. A <code>+</code> means more than, a <code>-</code> means less than, and a bare number means exactly that many.</li></ul>",
+       "given": {
+        "In the folder logs": "bgp.log    changed 45 days ago\nlink.log   changed 2 days ago\nntp.log    changed 31 days ago\nreadme.txt changed 90 days ago\n"
+       },
+       "lang": "shell",
+       "type": "spot_bug",
+       "names_heading": "What each name should hold once the bug is fixed",
+       "names": [],
+       "pieces": [
+        "<code>echo words</code> prints the words.",
+        "Quotes keep a pattern in one piece, so the shell passes it on as it is.",
+        "<code>find folder</code> lists everything in a folder and the folders inside it.",
+        "<code>-name '*.log'</code> keeps names that fit. <code>*</code> stands for anything."
+       ]
+      },
+      {
+       "id": "sh-l06-explain2",
+       "body": "<p>Add <code>-exec</code> to run a command on each file it finds. <code>{}</code> is where the file's name goes, and <code>\\;</code> marks the end of the command:</p><p><code>find logs -name '*.log' -mtime +30 -exec rm {} \\;</code></p><p><code>rm</code> deletes for good, with no undo and no bin. So work in two steps:</p><ul><li>Run the <code>find</code> <b>without</b> <code>-exec</code> and read the list.</li><li>Only when the list is right, run it again with <code>-exec rm {} \\;</code> on the end.</li></ul>",
+       "example": "find logs -name '*.log' -mtime +40\necho\nfind logs -name '*.log' -mtime +40 -exec rm {} \\;\nls logs",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "logs/bgp.log\n\nlink.log\nntp.log\nreadme.txt\n"
+      },
+      {
+       "id": "sh-l06-tapfill",
+       "prompt": "Copy every file changed in the last 3 days into the folder keep, then list that folder. It should print link.log.",
+       "code": "find logs -type f -mtime {0} -exec cp {1} keep \\;\nls keep",
+       "tokens": [
+        "+3",
+        "-3",
+        "{}",
+        "logs"
+       ],
+       "answer": [
+        "-3",
+        "{}"
+       ],
+       "setup": "import os, pathlib, time\npathlib.Path(\"logs\").mkdir()\nfor name, days in {'bgp.log': 45, 'link.log': 2, 'ntp.log': 31, 'readme.txt': 90}.items():\n    path = pathlib.Path(\"logs\", name)\n    path.write_text(name)\n    os.utime(path, (time.time() - days * 86400 - 60,) * 2)\npathlib.Path(\"keep\").mkdir()\n",
+       "note": "<ul><li><code>-mtime -3</code> means changed less than 3 days ago. <code>-mtime +3</code> means more than 3 days ago.</li><li>In <code>-exec command {} \\;</code>, <code>{}</code> is where the file's name goes.</li><li><code>cp file folder</code> copies a file into a folder, and <code>ls keep</code> lists what's in keep.</li></ul>",
+       "given": {
+        "In the folder logs": "bgp.log    changed 45 days ago\nlink.log   changed 2 days ago\nntp.log    changed 31 days ago\nreadme.txt changed 90 days ago\n"
+       },
+       "lang": "shell",
+       "type": "tap_fill",
+       "names_heading": "What each name holds once the blanks are right",
+       "names": [],
+       "pieces": [
+        "<code>find folder</code> lists everything in a folder and the folders inside it.",
+        "<code>-type f</code> keeps files only. <code>-type d</code> keeps folders only."
+       ]
+      },
+      {
+       "id": "sh-l06-code",
+       "prompt": "<p>Delete the <code>.log</code> files in <code>logs</code> that haven't changed for more than 30 days. Leave everything else alone, <code>readme.txt</code> included. Look at the list before you delete: each Check starts again with all four files, so you can try as often as you like.</p>",
+       "starter": "# your command here\n",
+       "solution": "find logs -name '*.log' -mtime +30 -exec rm {} \\;\n",
+       "checks": "check(\"files left in logs\", sorted(os.listdir(\"logs\")), [\"link.log\", \"readme.txt\"])\nfor name, days in ((\"old2.log\", 60), (\"new2.log\", 5)):\n    p = pathlib.Path(\"logs\", name)\n    p.write_text(\"x\")\n    os.utime(p, (time.time() - days * 86400 - 60,) * 2)\nagain()\ncheck(\"after a 60 day and a 5 day old log are added\", sorted(os.listdir(\"logs\")), [\"link.log\", \"new2.log\", \"readme.txt\"])\n",
+       "hints": [
+        "First get the list right: two tests, one for the name and one for the age. It should print logs/bgp.log and logs/ntp.log.",
+        "Then put -exec rm {} \\; on the end of the same command."
+       ],
+       "alternatives": [
+        "find logs -type f -name '*.log' -mtime +30 -delete\n"
+       ],
+       "setup": "import os, pathlib, time\npathlib.Path(\"logs\").mkdir()\nfor name, days in {'bgp.log': 45, 'link.log': 2, 'ntp.log': 31, 'readme.txt': 90}.items():\n    path = pathlib.Path(\"logs\", name)\n    path.write_text(name)\n    os.utime(path, (time.time() - days * 86400 - 60,) * 2)\n",
+       "note": "<ul><li><code>find folder -name '*.txt' -mtime +5</code> lists .txt files older than 5 days.</li><li><code>-exec rm {} \\;</code> on the end deletes each file found.</li></ul>",
+       "given": {
+        "In the folder logs": "bgp.log    changed 45 days ago\nlink.log   changed 2 days ago\nntp.log    changed 31 days ago\nreadme.txt changed 90 days ago\n"
+       },
+       "lang": "shell",
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "A line that starts with <code>#</code> is a note for people. The shell skips it."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "sh-l07",
+     "title": "Save output and change a file",
+     "minutes": 9,
+     "steps": [
+      {
+       "id": "sh-l07-explain",
+       "body": "<p>Commands print to the screen. Send the output to a file instead with an arrow:</p><ul><li><code>&gt; file</code> starts the file afresh. Whatever was in it is gone.</li><li><code>&gt;&gt; file</code> adds to the end.</li></ul><p>They match <code>open(name, \"w\")</code> and <code>open(name, \"a\")</code> in Python.</p><p>Error messages take a separate route, so they still show on screen. <code>2&gt; /dev/null</code> throws them away: <code>/dev/null</code> is a file that swallows anything.</p>",
+       "example": "echo 'leaf1 ok' > report.txt\necho 'leaf2 ok' >> report.txt\ncat report.txt\necho\necho 'starting again' > report.txt\ncat report.txt",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "leaf1 ok\nleaf2 ok\n\nstarting again\n"
+      },
+      {
+       "id": "sh-l07-predict",
+       "prompt": "What does this print?",
+       "code": "echo one > a.txt\necho two > a.txt\necho three >> a.txt\ncat a.txt",
+       "options": [
+        "one\ntwo\nthree",
+        "three",
+        "two\nthree"
+       ],
+       "answer": 2,
+       "setup": "",
+       "note": "<ul><li><code>&gt;</code> empties the file first, then writes. <code>&gt;&gt;</code> adds to the end.</li><li><code>cat</code> prints the file.</li></ul>",
+       "given": {},
+       "lang": "shell",
+       "type": "predict",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "<code>echo words</code> prints the words."
+       ]
+      },
+      {
+       "id": "sh-l07-explain2",
+       "body": "<p>To take a line out of a file, keep all the others, just like in Python. <code>grep -v</code> does the keeping:</p><ul><li><code>cp hosts.txt hosts.bak</code> makes a backup.</li><li><code>grep -v '^leaf2 ' hosts.txt &gt; hosts.tmp</code> writes every other line to a new file.</li><li><code>mv hosts.tmp hosts.txt</code> puts it in place of the old one.</li></ul><p><code>^</code> means the start of the line. With the space after the name, the pattern fits <code>leaf2</code> but not <code>leaf20</code>.</p><p>Never write to the file you're reading. In <code>grep -v x hosts.txt &gt; hosts.txt</code> the shell empties the file <b>before</b> grep opens it, and you lose everything.</p><p>A date in the backup's name keeps older ones: <code>cp hosts.txt \"hosts.$(date +%F)\"</code> makes a copy named like <code>hosts.2027-01-15</code>.</p>",
+       "example": "cat hosts.txt\necho\ngrep -v '^leaf2 ' hosts.txt > hosts.tmp\nmv hosts.tmp hosts.txt\ncat hosts.txt",
+       "lang": "shell",
+       "type": "explain",
+       "example_output": "leaf1 10.0.0.11\nleaf2 10.0.0.12\nleaf20 10.0.0.30\nspine1 10.0.0.1\n\nleaf1 10.0.0.11\nleaf20 10.0.0.30\nspine1 10.0.0.1\n"
+      },
+      {
+       "id": "sh-l07-bug",
+       "prompt": "This should take spine1 out of hosts.txt and show the 3 lines left. Instead hosts.txt ends up empty. Tap the line that empties it.",
+       "code": "cp hosts.txt hosts.bak\ngrep -v spine1 hosts.txt > hosts.txt\ncat hosts.txt",
+       "bug_line": 1,
+       "fixed_line": "grep -v spine1 hosts.txt > hosts.tmp && mv hosts.tmp hosts.txt",
+       "explanation": "The shell empties hosts.txt before grep even starts, so there is nothing left to keep. Write to a second file, then move it into place.",
+       "setup": "import pathlib\npathlib.Path('hosts.txt').write_text('leaf1 10.0.0.11\\nleaf2 10.0.0.12\\nleaf20 10.0.0.30\\nspine1 10.0.0.1\\n')\n",
+       "note": "<ul><li><code>grep -v spine1 file</code> prints every line without spine1.</li><li><code>&gt; file</code> empties that file before the command starts.</li><li><code>mv a b</code> puts the file a in place of b.</li></ul>",
+       "given": {
+        "hosts.txt": "leaf1 10.0.0.11\nleaf2 10.0.0.12\nleaf20 10.0.0.30\nspine1 10.0.0.1\n"
+       },
+       "lang": "shell",
+       "type": "spot_bug",
+       "names_heading": "What each name should hold once the bug is fixed",
+       "names": [],
+       "pieces": [
+        "<code>cp old new</code> copies a file.",
+        "<code>&amp;&amp;</code> runs the next command only if the last one worked.",
+        "<code>cat file</code> prints a whole file."
+       ]
+      },
+      {
+       "id": "sh-l07-reorder",
+       "prompt": "Put the lines in order: back the file up, take leaf1 out, then count the lines in both. hosts.bak should have 4 and hosts.txt 3.",
+       "lines": [
+        "cp hosts.txt hosts.bak",
+        "grep -v '^leaf1 ' hosts.txt > hosts.tmp",
+        "mv hosts.tmp hosts.txt",
+        "wc -l hosts.*"
+       ],
+       "setup": "import pathlib\npathlib.Path('hosts.txt').write_text('leaf1 10.0.0.11\\nleaf2 10.0.0.12\\nleaf20 10.0.0.30\\nspine1 10.0.0.1\\n')\n",
+       "note": "<ul><li><code>cp a b</code> copies a to b. <code>mv a b</code> renames a to b, replacing b.</li><li><code>grep -v '^leaf1 '</code> prints every line that doesn't start with leaf1 and a space.</li><li><code>hosts.*</code> stands for every file whose name starts with <code>hosts.</code>, and <code>wc -l</code> counts the lines of each.</li></ul>",
+       "given": {
+        "hosts.txt": "leaf1 10.0.0.11\nleaf2 10.0.0.12\nleaf20 10.0.0.30\nspine1 10.0.0.1\n"
+       },
+       "lang": "shell",
+       "type": "reorder",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "<code>&gt; file</code> saves what's printed into a file. Anything already in the file is lost first."
+       ]
+      },
+      {
+       "id": "sh-l07-code",
+       "prompt": "<p>Take <code>leaf2</code> out of <code>hosts.txt</code>. <code>leaf20</code> must stay. Before you change anything, copy the file to <code>hosts.bak</code>.</p><p>When you're done the folder should hold only <code>hosts.txt</code> and <code>hosts.bak</code>.</p>",
+       "starter": "# your commands here, one on each line\n",
+       "solution": "cp hosts.txt hosts.bak\ngrep -v '^leaf2 ' hosts.txt > hosts.tmp\nmv hosts.tmp hosts.txt\n",
+       "checks": "def first(name):\n    p = pathlib.Path(name)\n    return [l.split()[0] for l in p.read_text().splitlines()] if p.exists() else \"no such file\"\ncheck(\"devices in hosts.txt\", first(\"hosts.txt\"), [\"leaf1\", \"leaf20\", \"spine1\"])\ncheck(\"devices in hosts.bak\", first(\"hosts.bak\"), [\"leaf1\", \"leaf2\", \"leaf20\", \"spine1\"])\ncheck(\"files in the folder\", sorted(p.name for p in pathlib.Path().iterdir()), [\"hosts.bak\", \"hosts.txt\"])\n",
+       "hints": [
+        "Three commands, in this order: copy, filter into a new file, move the new file into place.",
+        "The middle one is grep -v '^leaf2 ' hosts.txt > hosts.tmp. The space before the last quote is what saves leaf20."
+       ],
+       "alternatives": [
+        "cp hosts.txt hosts.bak\ngrep -v '^leaf2 ' hosts.bak > hosts.txt\n",
+        "cp hosts.txt hosts.bak\nawk '$1 != \"leaf2\"' hosts.bak > hosts.txt\n"
+       ],
+       "setup": "import pathlib\npathlib.Path('hosts.txt').write_text('leaf1 10.0.0.11\\nleaf2 10.0.0.12\\nleaf20 10.0.0.30\\nspine1 10.0.0.1\\n')\n",
+       "note": "<ul><li><code>cp old new</code> copies a file, and <code>mv old new</code> moves one into another's place.</li><li><code>grep -v '^word '</code> keeps lines that don't start with that word and a space.</li><li>Write to a new file. <code>&gt;</code> would empty the one you're reading.</li></ul>",
+       "given": {
+        "hosts.txt": "leaf1 10.0.0.11\nleaf2 10.0.0.12\nleaf20 10.0.0.30\nspine1 10.0.0.1\n"
+       },
+       "lang": "shell",
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [],
+       "pieces": [
+        "A line that starts with <code>#</code> is a note for people. The shell skips it."
+       ]
+      }
+     ]
+    }
+   ],
+   "labs": [
+    {
+     "id": "lab-shell-morning",
+     "title": "Morning check",
+     "prompt": "<p>You have the port list of one switch, the night's log, and three configs. Write a short script that prints a morning report and saves a list of ports to look at.</p>\n<p>It should print three lines:</p>\n<ul><li><code>down: 3</code>, the number of ports whose state (column 2) is <b>exactly</b> <code>down</code>.</li>\n<li><code>worst: 10.0.0.3</code>, the BGP neighbor (column 4) that went Down most often. Only count lines with both <code>bgp</code> and <code>Down</code>.</li>\n<li><code>no ntp: leaf2.cfg</code>, the config file with no <code>ntp server</code> line. Print one such line for each file that has none.</li></ul>\n<p>Then save the names of the ports that are down, one on each line, in <code>todo.txt</code>. Running the script again tomorrow must start that list afresh.</p>\n<p>The checks run your script a second time on changed files, so it has to work the answers out.</p>\n<p>Useful pieces: <code>echo \"down: $(command)\"</code> prints what a command found after your own words. <code>awk '$2 == \"x\" {print $1}'</code> picks lines by a column. The counting chain is <code>sort | uniq -c | sort -rn | head -n 1</code>, and its second column is the name.</p>",
+     "files": {
+      "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\nEthernet24 down 100G leaf4\n",
+      "switch.log": "06:01 leaf1 bgp 10.0.0.1 Down\n06:02 leaf1 link Ethernet8 Down\n06:02 leaf2 bgp 10.0.0.3 Down\n06:03 leaf2 bgp 10.0.0.3 Up\n06:04 leaf3 link Ethernet4 Down\n06:05 leaf2 bgp 10.0.0.3 Down\n06:06 leaf3 link Ethernet4 Down\n06:07 leaf1 link Ethernet8 Down\n06:08 leaf1 link Ethernet8 Down\n06:09 leaf2 bgp 10.0.0.3 Up\n",
+      "leaf1.cfg": "hostname leaf1\nntp server 10.0.0.50\n",
+      "leaf2.cfg": "hostname leaf2\n",
+      "leaf3.cfg": "hostname leaf3\nntp server 10.0.0.50\n"
+     },
+     "starter": "# 1. how many ports are down\necho \"down: \"\n\n# 2. the neighbor that went Down most\n\n# 3. configs with no ntp server\n\n# 4. save the ports that are down in todo.txt\n",
+     "solution": "# 1. how many ports are down\necho \"down: $(awk '$2 == \"down\" {print $1}' ports.txt | wc -l)\"\n\n# 2. the neighbor that went Down most\nworst=$(grep bgp switch.log | grep Down | awk '{print $4}' | sort | uniq -c | sort -rn | head -n 1 | awk '{print $2}')\necho \"worst: $worst\"\n\n# 3. configs with no ntp server\nfor f in *.cfg; do\n  grep -q 'ntp server' $f || echo \"no ntp: $f\"\ndone\n\n# 4. save the ports that are down in todo.txt\nawk '$2 == \"down\" {print $1}' ports.txt > todo.txt\n",
+     "checks": "import pathlib\ndef todo():\n    p = pathlib.Path(\"todo.txt\")\n    return p.read_text().split() if p.exists() else \"no such file\"\nlines = out.splitlines() + [\"(no line)\"] * 3\ncheck(\"line 1\", lines[0], \"down: 3\")\ncheck(\"line 2\", lines[1], \"worst: 10.0.0.3\")\ncheck(\"line 3\", lines[2], \"no ntp: leaf2.cfg\")\ncheck(\"todo.txt\", todo(), [\"Ethernet8\", \"Ethernet20\", \"Ethernet24\"])\npathlib.Path(\"ports.txt\").write_text(\"Ethernet0 down 400G spine1\\nEthernet4 up 400G down2\\n\")\npathlib.Path(\"switch.log\").write_text(\"07:00 leaf9 bgp 10.0.0.9 Down\\n\" * 2 + \"07:01 leaf1 bgp 10.0.0.1 Down\\n\" + \"07:02 leaf1 bgp 10.0.0.1 Up\\n\" * 4)\npathlib.Path(\"leaf3.cfg\").write_text(\"hostname leaf3\\n\")\ncheck(\"on tomorrow's files\", again(), \"down: 1\\nworst: 10.0.0.9\\nno ntp: leaf2.cfg\\nno ntp: leaf3.cfg\")\ncheck(\"tomorrow's todo.txt\", todo(), [\"Ethernet0\"])\n",
+     "hints": [
+      "Do one line at a time and run the checks after each. For the first, get awk to print the down ports, pipe that to <code>wc -l</code>, then put the whole command inside <code>$( )</code> in the echo.",
+      "For the worst neighbor: grep, grep, awk for column 4, then the counting chain. That leaves a line like <code>2 10.0.0.3</code>, so end with <code>awk '{print $2}'</code>.",
+      "The configs are a loop: <code>for f in *.cfg; do ... done</code> with <code>grep -q 'ntp server' $f || echo ...</code> inside. For the file, use one <code>&gt;</code>, which starts afresh each time."
+     ],
+     "lang": "shell",
+     "names_heading": "What each name holds",
+     "names": [
+      {
+       "name": "worst",
+       "what": "text",
+       "value": "10.0.0.3",
+       "more": ""
+      },
+      {
+       "name": "f",
+       "what": "text",
+       "value": "leaf1.cfg",
+       "more": "That's the first one. Each time round the loop gives the next."
+      }
+     ],
+     "pieces": [
+      "A line that starts with <code>#</code> is a note for people. The shell skips it."
+     ]
+    }
+   ],
+   "quiz": [
+    {
+     "id": "sh-quiz-1",
+     "prompt": "Print how many lines mention neither spine1 nor spine2. It should print 4.",
+     "code": "grep {0} 'spine1|spine2' ports.txt",
+     "tokens": [
+      "-vc",
+      "-cE",
+      "-vcE",
+      "-vi"
+     ],
+     "answer": [
+      "-vcE"
+     ],
+     "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+     "note": "<ul><li>grep's options: <code>-v</code> picks lines that don't match, <code>-c</code> counts, <code>-i</code> ignores capitals, and <code>-E</code> makes <code>|</code> mean or.</li></ul>",
+     "given": {
+      "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+     },
+     "lang": "shell",
+     "type": "tap_fill",
+     "names_heading": "What each name holds once the blanks are right",
+     "names": [],
+     "pieces": [
+      "<code>grep pattern file</code> prints the lines that contain the pattern.",
+      "<code>grep -v</code> flips it: print the lines that <b>don't</b> match.",
+      "<code>grep -c</code> prints how many lines match instead of the lines.",
+      "<code>grep -E</code> turns on the full pattern symbols, such as <code>|</code> for or.",
+      "Quotes keep a pattern in one piece, so the shell passes it on as it is."
+     ]
+    },
+    {
+     "id": "sh-quiz-2",
+     "prompt": "What does this print?",
+     "code": "awk '$2 == \"down\" {print $1}' ports.txt | wc -l",
+     "options": [
+      "3",
+      "2",
+      "6"
+     ],
+     "answer": 1,
+     "setup": "import pathlib\npathlib.Path('ports.txt').write_text('Ethernet0 up 400G spine1\\nEthernet4 up 400G spine2\\nEthernet8 down 100G leaf1\\nEthernet12 up 100G leaf2\\nEthernet16 admin-down 100G none\\nEthernet20 down 100G leaf3\\n')\n",
+     "note": "<ul><li>In awk, <code>$1</code> is column 1, and a test before the braces picks the lines. <code>==</code> means exactly equal.</li></ul>",
+     "given": {
+      "ports.txt": "Ethernet0 up 400G spine1\nEthernet4 up 400G spine2\nEthernet8 down 100G leaf1\nEthernet12 up 100G leaf2\nEthernet16 admin-down 100G none\nEthernet20 down 100G leaf3\n"
+     },
+     "lang": "shell",
+     "type": "predict",
+     "names_heading": "What each name holds",
+     "names": [],
+     "pieces": [
+      "<code>awk 'program' file</code> runs a tiny program on every line. It has already split the line into columns.",
+      "<code>{print $1}</code> prints column 1 of the line.",
+      "Quotes keep a pattern in one piece, so the shell passes it on as it is.",
+      "<code>|</code> (a pipe) sends what the left command prints into the right one.",
+      "<code>wc</code> counts lines, words and characters.",
+      "<code>wc -l</code> counts lines only."
+     ]
+    },
+    {
+     "id": "sh-quiz-3",
+     "prompt": "This should print one line for each switch with its count. Instead leaf1 shows up 3 times. Tap the broken line.",
+     "code": "awk '{print $2}' switch.log |\nuniq -c |\nsort -rn",
+     "bug_line": 1,
+     "fixed_line": "sort | uniq -c |",
+     "explanation": "The lines for leaf1 aren't all next to each other, so uniq counts each run on its own. Sort first.",
+     "setup": "import pathlib\npathlib.Path('switch.log').write_text('08:01 leaf1 bgp 10.0.0.1 Down\\n08:02 leaf1 link Ethernet8 Down\\n08:02 leaf2 bgp 10.0.0.3 Down\\n08:03 leaf1 bgp 10.0.0.1 Up\\n08:05 leaf1 bgp 10.0.0.1 Down\\n08:06 leaf3 link Ethernet4 Down\\n08:07 leaf2 bgp 10.0.0.3 Up\\n08:09 leaf1 bgp 10.0.0.1 Down\\n')\n",
+     "note": "<ul><li>A line that ends in <code>|</code> carries on with the next line.</li><li><code>uniq -c</code> only counts equal lines that are next to each other.</li><li><code>sort -rn</code> puts the biggest number first.</li></ul>",
+     "given": {
+      "switch.log": "08:01 leaf1 bgp 10.0.0.1 Down\n08:02 leaf1 link Ethernet8 Down\n08:02 leaf2 bgp 10.0.0.3 Down\n08:03 leaf1 bgp 10.0.0.1 Up\n08:05 leaf1 bgp 10.0.0.1 Down\n08:06 leaf3 link Ethernet4 Down\n08:07 leaf2 bgp 10.0.0.3 Up\n08:09 leaf1 bgp 10.0.0.1 Down\n"
+     },
+     "lang": "shell",
+     "type": "spot_bug",
+     "names_heading": "What each name should hold once the bug is fixed",
+     "names": [],
+     "pieces": [
+      "<code>awk 'program' file</code> runs a tiny program on every line. It has already split the line into columns.",
+      "<code>{print $1}</code> prints column 1 of the line.",
+      "<code>$1</code> is column 1, <code>$2</code> is column 2, and so on.",
+      "Quotes keep a pattern in one piece, so the shell passes it on as it is.",
+      "<code>sort -n</code> compares numbers as numbers, so 9 comes before 10."
+     ]
+    },
+    {
+     "id": "sh-quiz-4",
+     "prompt": "Which of these print the same as the first command?",
+     "setup": "import pathlib\npathlib.Path('leaf1.cfg').write_text('hostname leaf1\\nntp server 10.0.0.50\\n')\nimport pathlib\npathlib.Path('leaf2.cfg').write_text('hostname leaf2\\n')\nimport pathlib\npathlib.Path('leaf3.cfg').write_text('hostname leaf3\\nntp server 10.0.0.50\\n')\n",
+     "target": "output",
+     "reference": "grep -q ntp leaf2.cfg || echo 'no ntp'",
+     "variants": [
+      {
+       "code": "if ! grep -q ntp leaf2.cfg; then\n  echo 'no ntp'\nfi",
+       "same": true,
+       "why": "The ! turns a failed grep into a yes, so the echo runs."
+      },
+      {
+       "code": "grep -q ntp leaf2.cfg && echo 'no ntp'",
+       "same": false,
+       "why": "&& needs grep to work. It finds nothing here, so nothing is printed."
+      }
+     ],
+     "when_to_use": "|| is handy for one quick command. Use if when there's more than one thing to do.",
+     "note": "<ul><li><code>grep -q</code> prints nothing. Its exit code is 0 when it finds a match.</li><li><code>&amp;&amp;</code> runs the next command if the last one worked, <code>||</code> if it failed.</li><li><code>!</code> before a command swaps worked and failed.</li></ul>",
+     "given": {
+      "leaf2.cfg": "hostname leaf2\n"
+     },
+     "lang": "shell",
+     "type": "another_way",
+     "names_heading": "What each name holds",
+     "names": [],
+     "pieces": [
+      "<code>echo words</code> prints the words.",
+      "Quotes keep a pattern in one piece, so the shell passes it on as it is.",
+      "<code>if command; then ... fi</code> runs the lines between only if the command works. <code>else</code> runs when it doesn't."
+     ],
+     "result": "no ntp"
+    },
+    {
+     "id": "sh-quiz-5",
+     "prompt": "What does this print?",
+     "code": "find logs -name '*.log' -mtime -7",
+     "options": [
+      "logs/link.log",
+      "logs/bgp.log\nlogs/ntp.log",
+      "logs/readme.txt"
+     ],
+     "answer": 0,
+     "setup": "import os, pathlib, time\npathlib.Path(\"logs\").mkdir()\nfor name, days in {'bgp.log': 45, 'link.log': 2, 'ntp.log': 31, 'readme.txt': 90}.items():\n    path = pathlib.Path(\"logs\", name)\n    path.write_text(name)\n    os.utime(path, (time.time() - days * 86400 - 60,) * 2)\n",
+     "note": "<ul><li><code>find logs -name '*.log'</code> lists files in logs whose names end in .log.</li><li><code>-mtime -7</code> means changed less than 7 days ago.</li></ul>",
+     "given": {
+      "In the folder logs": "bgp.log    changed 45 days ago\nlink.log   changed 2 days ago\nntp.log    changed 31 days ago\nreadme.txt changed 90 days ago\n"
+     },
+     "lang": "shell",
+     "type": "predict",
+     "names_heading": "What each name holds",
+     "names": [],
+     "pieces": []
+    },
+    {
+     "id": "sh-quiz-6",
+     "prompt": "<p>Print the names of the 2 switches with the most lines in the log, with their counts, biggest first. The name is column 2. Here that's <code>5 leaf1</code> then <code>2 leaf2</code>. Extra spaces don't matter.</p>",
+     "starter": "# your command here\n",
+     "solution": "awk '{print $2}' switch.log | sort | uniq -c | sort -rn | head -n 2\n",
+     "checks": "def lines(text):\n    return [\" \".join(l.split()) for l in text.splitlines()]\ncheck(\"what it prints\", lines(out), [\"5 leaf1\", \"2 leaf2\"])\nwith open(\"switch.log\", \"a\") as f:\n    f.write(\"08:10 leaf4 bgp 10.0.0.7 Down\\n\" * 9)\ncheck(\"after leaf4 logs 9 lines\", lines(again()), [\"9 leaf4\", \"5 leaf1\"])\n",
+     "hints": [
+      "Keep column 2 with awk, then sort so equal names sit together.",
+      "The rest of the chain is uniq -c, sort -rn and head -n 2, joined with pipes."
+     ],
+     "alternatives": [],
+     "setup": "import pathlib\npathlib.Path('switch.log').write_text('08:01 leaf1 bgp 10.0.0.1 Down\\n08:02 leaf1 link Ethernet8 Down\\n08:02 leaf2 bgp 10.0.0.3 Down\\n08:03 leaf1 bgp 10.0.0.1 Up\\n08:05 leaf1 bgp 10.0.0.1 Down\\n08:06 leaf3 link Ethernet4 Down\\n08:07 leaf2 bgp 10.0.0.3 Up\\n08:09 leaf1 bgp 10.0.0.1 Down\\n')\n",
+     "note": "<ul><li><code>uniq -c</code> counts equal lines that are next to each other, <code>sort -rn</code> puts the biggest number first and <code>head -n 2</code> keeps two lines.</li></ul>",
+     "given": {
+      "switch.log": "08:01 leaf1 bgp 10.0.0.1 Down\n08:02 leaf1 link Ethernet8 Down\n08:02 leaf2 bgp 10.0.0.3 Down\n08:03 leaf1 bgp 10.0.0.1 Up\n08:05 leaf1 bgp 10.0.0.1 Down\n08:06 leaf3 link Ethernet4 Down\n08:07 leaf2 bgp 10.0.0.3 Up\n08:09 leaf1 bgp 10.0.0.1 Down\n"
+     },
+     "lang": "shell",
+     "type": "code",
+     "names_heading": "What each name holds",
+     "names": [],
+     "pieces": [
+      "A line that starts with <code>#</code> is a note for people. The shell skips it."
      ]
     }
    ]

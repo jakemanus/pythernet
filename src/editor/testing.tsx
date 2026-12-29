@@ -2,7 +2,7 @@
 // same props. The real editor is covered by keys.test.ts and the Playwright tests.
 import { useState } from 'react'
 
-type Props = { initial: string; onChange: (code: string) => void; onRun: () => void; label: string }
+type Props = { initial: string; onChange: (code: string) => void; onRun: () => void; label: string; lang?: string }
 
 export function CodeEditor({ initial, onChange, label }: Props) {
   const [value, setValue] = useState(initial)
