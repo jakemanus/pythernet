@@ -1,6 +1,7 @@
 # Glossary
 
 - **Unit**: a section of the course, drawn as one device on the skill map (Access, Distribution, CSV files, Reading a script, Linux shell, Command-line arguments, Core, Automation, then the network Python units: Regex, IP addresses, Netmiko, APIs).
+- **Study plan**: a short route through a few units in their own order, offered on the home screen. Following it opens those units whatever is finished below them.
 - **Lesson**: 3 to 8 minutes; a sequence of steps.
 - **Step**: one screen. Types: explain, tap-fill, reorder, predict-output, spot-bug, code.
 - **My lessons**: lessons a learner writes in the app. A **draft** is what they typed; the course's own rules turn it into a playable lesson. No XP.

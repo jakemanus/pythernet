@@ -10,6 +10,7 @@ import { Celebration, type Moment } from './celebrate/Celebration'
 import { Profile } from './profile/Profile'
 import { review } from './engine/review'
 import { incident } from './engine/incident'
+import { PlanCard } from './home/PlanCard'
 import { IncidentCard } from './home/IncidentCard'
 import { REVIEW_LESSON_ID, reviewLesson, reviewRecorder } from './review/session'
 import { localDay } from './engine/daily'
@@ -160,6 +161,11 @@ export default function App({
   const pickMode = async (mode: StreakMode) => {
     setPickingGoal(false)
     await record({ id: newEventId(), at: clock().toISOString(), type: 'streak_mode_set', mode })
+  }
+
+  const followPlan = async (following: boolean) => {
+    setSelectedId(null) // show the unit that comes next
+    await record({ id: newEventId(), at: clock().toISOString(), type: 'plan_set', following })
   }
 
   const exportData = async () => {
@@ -368,6 +374,12 @@ export default function App({
         {!course && !error && <p className="notice">Loading lessons…</p>}
         {course && state && selected && (
           <>
+            {course.plan && state.plan && (
+              <PlanCard
+                plan={course.plan} units={course.units} progress={state.plan} next={next?.title ?? nextLab?.title}
+                onFollow={(on) => void followPlan(on)}
+              />
+            )}
             {ticket && ticketLab && (
               <IncidentCard
                 title={ticketLab.title}

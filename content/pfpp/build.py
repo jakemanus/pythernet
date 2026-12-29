@@ -94,6 +94,7 @@ def export(course: Course) -> str:
         "version": course.version,
         # the check runner, the simulated libraries it makes importable, and the practice shell
         "harness": Path(harness.__file__).read_text(encoding="utf-8") + f"\n\nsimulate({SIMULATED!r})\nuse_shell({SHELL!r})\n",
+        **({"plan": dataclasses.asdict(course.plan)} if course.plan else {}),
         "units": [
             {
                 "id": u.id,

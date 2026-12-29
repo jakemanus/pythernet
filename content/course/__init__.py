@@ -14,7 +14,7 @@ from course.recall import DRILLS
 from course.rewrites import REWRITES
 from course.regex import REGEX
 from course.shell import SHELL
-from pfpp.schema import Course
+from pfpp.schema import Course, Plan
 
 COURSE = Course(
     version=1,
@@ -37,4 +37,9 @@ COURSE = Course(
     rewrites=REWRITES,
     incidents=INCIDENTS,
     incidents_unlock_after="access",
+    plan=Plan(
+        title="Scripts and shell",
+        about="Explain a script you didn't write, answer questions with one line of Linux, change a CSV file, and give a script a command line.",
+        units=["reading", "shell", "csvfiles", "args"],
+    ),
 )

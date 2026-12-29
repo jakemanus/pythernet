@@ -18,6 +18,51 @@ const answered = (stepId: string, kind: 'tap' | 'code', correct: boolean, firstT
 })
 const completed = (lessonId: string): ProgressEvent => ({ id: `e${n++}`, type: 'lesson_completed', at, lessonId })
 
+describe('progress: the study plan', () => {
+  const planned: CourseOutline = {
+    units: [
+      { id: 'access', lessons: [{ id: 'acc-l01' }] },
+      { id: 'csv', lessons: [{ id: 'csv-l01' }], labs: [{ id: 'csv-lab' }] },
+      { id: 'reading', lessons: [{ id: 'read-l01' }, { id: 'read-l02' }] },
+      { id: 'core', lessons: [{ id: 'core-l01' }] },
+    ],
+    plan: { units: ['reading', 'csv'] },
+  }
+  const follow = (following: boolean): ProgressEvent => ({ id: `e${n++}`, type: 'plan_set', at, following })
+  const lab = (labId: string): ProgressEvent => ({ id: `e${n++}`, type: 'lab_completed', at, labId })
+
+  it('is offered without changing anything until it is followed', () => {
+    const p = progress(planned, [])
+    expect(p.plan).toEqual({ following: false, parts: [{ unitId: 'reading', done: 0, total: 2 }, { unitId: 'csv', done: 0, total: 2 }] })
+    expect(p.nextLesson).toEqual({ unitId: 'access', lessonId: 'acc-l01' })
+    expect(p.units.reading).toBe('locked')
+    expect(progress(course, []).plan).toBeNull()
+  })
+
+  it('opens its units and leads through them in its own order, labs included', () => {
+    const events = [follow(true)]
+    expect(progress(planned, events)).toMatchObject({
+      units: { access: 'current', reading: 'current', csv: 'current', core: 'locked' }, nextLesson: { unitId: 'reading', lessonId: 'read-l01' },
+    })
+    events.push(completed('read-l01'), completed('read-l02'))
+    expect(progress(planned, events).nextLesson).toEqual({ unitId: 'csv', lessonId: 'csv-l01' })
+    events.push(completed('csv-l01'))
+    expect(progress(planned, events)).toMatchObject({ nextLesson: null, nextLab: { unitId: 'csv', labId: 'csv-lab' } })
+    events.push(lab('csv-lab'))
+    expect(progress(planned, events).nextLesson).toEqual({ unitId: 'access', lessonId: 'acc-l01' })
+  })
+
+  it('skips what is already done, and can be left with nothing lost', () => {
+    const events = [completed('read-l01'), follow(true)]
+    expect(progress(planned, events).nextLesson?.lessonId).toBe('read-l02')
+    events.push(follow(false))
+    const p = progress(planned, events)
+    expect(p.nextLesson?.lessonId).toBe('acc-l01')
+    expect(p.units).toMatchObject({ reading: 'current', csv: 'locked' })
+    expect(p.plan?.parts[0].done).toBe(1)
+  })
+})
+
 describe('progress: XP', () => {
   it('starts at zero', () => {
     expect(progress(course, []).xp).toBe(0)

@@ -54,6 +54,8 @@ export type Unit = { id: string; title: string; host: string; lessons: Lesson[];
 export type Drill = { id: string; title: string; levels: CodeStep[] }
 export type Course = {
   version: number; harness: string; units: Unit[]; drills?: Drill[]; drills_unlock_after?: string; rewrites?: Rewrite[]
+  /** A short route through some of the units, in this order, open to anyone who follows it. */
+  plan?: { title: string; about: string; units: string[] }
   /** The daily incident tickets: same shape as a lab, one a day in turn. */
   incidents?: Lab[]; incidents_unlock_after?: string
 }

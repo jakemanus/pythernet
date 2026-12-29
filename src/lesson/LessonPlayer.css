@@ -60,6 +60,9 @@
 .pieces ul { margin: 0; padding: 0 14px 12px 32px; font-size: 15px; display: grid; gap: 6px; }
 .variants__rule { margin: 0; font-size: 15px; color: var(--muted); }
 .codeblock { margin: 0; padding: 12px 14px; font: 16px/1.7 var(--mono); background: #0a1522; border: 1px solid var(--line); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.codeblock--script { font-size: 13px; line-height: 1.55; }
+pre.codeblock--script { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.codeblock--script .codeline { font-size: 13px; }
 .options, .tokens, .pool { display: flex; flex-direction: column; gap: 10px; }
 .tokens { flex-direction: row; flex-wrap: wrap; }
 .option, .token, .line, .codeline {

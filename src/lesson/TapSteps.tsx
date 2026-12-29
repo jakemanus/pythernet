@@ -19,6 +19,9 @@ export function CheckDock({ disabled, busy, onClick }: { disabled: boolean; busy
   )
 }
 
+/** A whole script is set smaller and scrolls sideways, because wrapping would lose its indentation. */
+const isScript = (code: string) => (code.trimEnd().split('\n').length > 8 ? ' codeblock--script' : '')
+
 /** Pick one answer: what the code prints, or with `words`, a sentence about it. */
 export function Predict({ step, locked, onCheck, words = false }: StepProps<PredictStep | ChooseStep> & { words?: boolean }) {
   const [pick, setPick] = useState<number | null>(null)
@@ -26,7 +29,7 @@ export function Predict({ step, locked, onCheck, words = false }: StepProps<Pred
     <>
       <p className="prompt">{step.prompt}</p>
       <Given step={step} />
-      <pre className="codeblock">{step.code}</pre>
+      <pre className={`codeblock${isScript(step.code)}`} tabIndex={isScript(step.code) ? 0 : undefined}>{step.code}</pre>
       <CodeGuide step={step} />
       <div className="options" role="group" aria-label="Answers">
         {step.options.map((o, i) => (
@@ -189,7 +192,7 @@ export function SpotBug({ step, locked, onCheck }: StepProps<SpotBugStep>) {
     <>
       <p className="prompt">{step.prompt}</p>
       <Given step={step} />
-      <div className="codeblock codeblock--lines" role="group" aria-label="Code">
+      <div className={`codeblock codeblock--lines${isScript(step.code)}`} role="group" aria-label="Code">
         {lines.map((l, i) => (
           <button
             key={i}

@@ -240,6 +240,14 @@ QUIZ_MIN_STEPS = 4
 
 
 @dataclass
+class Plan:
+    """A short route through some of the units, in this order, open to anyone who follows it."""
+    title: str
+    about: str
+    units: list[str]  # unit ids
+
+
+@dataclass
 class Course:
     version: int
     units: list[Unit]
@@ -249,6 +257,7 @@ class Course:
     # Daily incident tickets, one a day in turn. Same shape as a lab, solvable with the unit below alone.
     incidents: list[Lab] = field(default_factory=list)
     incidents_unlock_after: str = ""  # unit id: tickets open once this unit is finished
+    plan: Plan | None = None  # offered on the home screen
 
 
 # ------------------------------------------------------------------ validation
@@ -456,6 +465,10 @@ def validate(course: Course) -> None:
             claim(lab.id)
             _validate_lab(lab)
 
+    if course.plan:
+        missing = [u for u in course.plan.units if u not in {u.id for u in course.units}]
+        if missing or not course.plan.units:
+            _fail("plan", f"every entry must name a unit, not {missing}")
     if course.drills and course.drills_unlock_after not in {u.id for u in course.units}:
         _fail("drills", f"drills_unlock_after must name a unit, not {course.drills_unlock_after!r}")
     for d in course.drills:
