@@ -37,7 +37,8 @@ def _explained(step):
 def _step_dict(step):
     d = dataclasses.asdict(step)
     if isinstance(step, Explain) and step.example:
-        d["example_output"] = run(step.example, "")["stdout"]
+        with _in_dir_with({}):
+            d["example_output"] = run(step.example, "")["stdout"]
     if not isinstance(step, Explain):
         del d["holds"]  # the author's words come out in names
         # Whatever the hidden setup provides is always shown, so no question relies on something unseen.

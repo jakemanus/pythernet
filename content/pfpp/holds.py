@@ -35,6 +35,7 @@ KINDS = {
     "IPv4Interface": ("an address with its network, not text", "interface objects"),
     "IPv6Address": ("an IPv6 address object, not text", "IPv6 address objects"), "IPv6Network": ("an IPv6 network object, not text", "IPv6 network objects"),
     "StringIO": ("an open file", "open files"), "TextIOWrapper": ("an open file", "open files"), "DictReader": ("a CSV reader that gives one dict per row", "CSV readers"),
+    "reader": ("a CSV reader that gives one list per row", "CSV readers"), "writer": ("a CSV writer: you give it rows and it writes them to its file", "CSV writers"),
 }
 
 
@@ -59,6 +60,8 @@ class _Binding:
 
 
 def _snap(value):
+    if isinstance(value, io.IOBase):
+        return "an open file"  # opening another one under the same name isn't a change worth explaining
     try:
         return f"{type(value).__name__}:{value!r}"
     except Exception:

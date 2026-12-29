@@ -261,3 +261,19 @@ def test_a_rewrite_solution_must_be_in_the_style_it_asks_for():
 def test_a_rewrite_must_ask_for_a_style():
     with pytest.raises(ContentError, match="rw-c1.*style"):
         validate(course_with_rewrite(uses=[]))
+
+
+def test_steps_that_write_files_start_in_an_empty_folder_every_time(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    write = 'with open("a.txt", "a") as f:\n    f.write("x")\n'
+    read = 'with open("a.txt") as f:\n    n = len(f.read())'
+    another = AnotherWay(
+        id="t-files", prompt="?", setup=write, target="n", reference=read,
+        variants=[Variant(code=write + read, same=False, why="")], when_to_use="",
+    )
+    tap = TapFill(
+        id="t-tap", prompt="?", setup=write, code='with open("a.txt", {0}) as f:\n    f.write("y")\nwith open("a.txt") as f:\n    print(f.read())',
+        tokens=['"a"', '"w"'], answer=['"a"'],
+    )
+    validate(course_with(another, tap, code_step(setup=write)))
+    assert list(tmp_path.iterdir()) == []

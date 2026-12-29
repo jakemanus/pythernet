@@ -36,6 +36,15 @@ CALLS = {  # functions and methods, by name
     "read": "<code>f.read()</code> gives the whole file as one piece of text.",
     "readline": "<code>f.readline()</code> gives the next line of the file.",
     "readlines": "<code>f.readlines()</code> gives a list of the lines.",
+    "write": "<code>f.write(text)</code> writes text to the file. It adds no line break of its own.",
+    "seek": "<code>f.seek(0)</code> goes back to the start of the file.",
+    "reader": "<code>csv.reader(f)</code> gives each line of a CSV file as a list of its fields.",
+    "DictReader": "<code>csv.DictReader(f)</code> gives each row of a CSV file as a dict, with the header line's words as the keys.",
+    "writer": "<code>csv.writer(f)</code> writes rows to a file as CSV, with quotes where they're needed.",
+    "writerow": "<code>.writerow(x)</code> writes the list x as one row.",
+    "writerows": "<code>.writerows(x)</code> writes a list of rows.",
+    "listdir": "<code>os.listdir()</code> gives a list of the names of the files in the folder.",
+    "join": "<code>\",\".join(x)</code> puts the pieces of text in x together, with a comma between them.",
     "close": "<code>f.close()</code> closes the file.",
     "split": "<code>x.split()</code> chops text into a list of words. <code>x.split(\",\")</code> chops at commas.",
     "splitlines": "<code>x.splitlines()</code> chops text into a list of its lines.",
@@ -129,11 +138,22 @@ def _number(n):
     return isinstance(n, ast.Constant) and isinstance(n.value, int) or (isinstance(n, ast.UnaryOp) and _number(n.operand))
 
 
+def _opens(mode):
+    return lambda n: (
+        isinstance(n, ast.Call) and getattr(n.func, "id", "") == "open" and len(n.args) > 1 and getattr(n.args[1], "value", "") == mode
+    )
+
+
 def _compares(*ops):
     return lambda n: isinstance(n, ast.Compare) and any(isinstance(o, ops) for o in n.ops)
 
 
 SYNTAX = [
+    (_opens("w"), r"\"w\"|&quot;w&quot;", "<code>open(name, \"w\")</code> opens a file to write a new version of it. If the file exists, that empties it straight away."),
+    (_opens("a"), r"\"a\"|&quot;a&quot;", "<code>open(name, \"a\")</code> opens a file to write more: it adds to the end and keeps what's there."),
+    (_opens("r+"), r"\"r\+\"", "<code>open(name, \"r+\")</code> opens a file to read and write, without emptying it."),
+    (lambda n: isinstance(n, ast.Call) and any(k.arg == "newline" for k in n.keywords), r"newline=",
+     "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file."),
     (_is(ast.JoinedStr), r"f-string|<code>f\"", "An <code>f</code> before the quotes makes an f-string: each <code>{name}</code> in it is swapped for that variable's value."),
     (lambda n: isinstance(n, ast.List) and not n.elts and isinstance(n.ctx, ast.Load), r"empty list", "<code>[]</code> is an empty list."),
     (lambda n: isinstance(n, ast.List) and n.elts and isinstance(n.ctx, ast.Load), r"$^", "<code>[a, b]</code> is a list: items in order."),
@@ -154,6 +174,7 @@ SYNTAX = [
     (_is(ast.Lambda), r"lambda", "<code>lambda x: ...</code> is a small function with no name: it takes x and gives back what's after the colon."),
     (_is(ast.AugAssign), r"\+=", "<code>x += 1</code> means <code>x = x + 1</code>."),
     (_is(ast.With), r"<code>with", "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines."),
+    (lambda n: isinstance(n, ast.With) and len(n.items) > 1, r"$^", "<code>with open(a) as x, open(b) as y:</code> opens two files at once and closes both."),
     (_is(ast.Try), r"<code>try", "Python runs the lines under <code>try:</code>. If one raises an error, it jumps to the <code>except</code> that names that error."),
     (lambda n: isinstance(n, ast.ExceptHandler) and n.name, r" as e", "<code>except ... as e</code> keeps the error in e."),
     (_is(ast.Continue), r"continue", "<code>continue</code> skips to the next turn of the loop."),
@@ -245,6 +266,9 @@ def pieces(codes, note="", setup=""):
                 elif name == "get" and getattr(n.func.value, "id", "") == "requests":
                     if "requests.get" not in note:
                         say("<code>requests.get(url)</code> asks an API for data and gives back its reply.")
+                elif name == "replace" and getattr(n.func.value, "id", "") == "os":
+                    if "os.replace" not in note:
+                        say("<code>os.replace(a, b)</code> moves the file a into the place of b, in one step.")
                 else:
                     named(name, CALLS)
                 if name in ("search", "fullmatch", "findall", "finditer", "sub", "compile") and n.args and isinstance(n.args[0], ast.Constant):

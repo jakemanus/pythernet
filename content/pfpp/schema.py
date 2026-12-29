@@ -243,8 +243,9 @@ def value_of(setup, code, target):
     ns: dict = {}
     fresh_simulators()
     try:
-        exec(setup, ns)
-        exec(code, ns)
+        with _in_dir_with({}):  # like the app, every run gets its own empty folder
+            exec(setup, ns)
+            exec(code, ns)
     except Exception as exc:  # a variant that raises is "not the same"
         return False, type(exc).__name__
     return True, ns.get(target)
@@ -267,7 +268,7 @@ def _outcome(code, setup):
     fresh_simulators()
     out = io.StringIO()
     try:
-        with contextlib.redirect_stdout(out), warnings.catch_warnings():
+        with contextlib.redirect_stdout(out), warnings.catch_warnings(), _in_dir_with({}):
             warnings.simplefilter("ignore")
             exec(setup, ns)
             exec(code, ns)
@@ -344,8 +345,9 @@ def _validate_step(step):
         _check_runnable(sid, "solution", step.solution, step.checks, setup=step.setup)
         for alt in step.alternatives:
             _check_runnable(sid, "alternative", alt, step.checks, setup=step.setup)
-        if run(step.starter, step.checks, setup=step.setup)["ok"]:
-            _fail(sid, "starter already passes its checks")
+        with _in_dir_with({}):
+            if run(step.starter, step.checks, setup=step.setup)["ok"]:
+                _fail(sid, "starter already passes its checks")
     else:
         _fail(getattr(step, "id", "?"), f"unknown step type {type(step).__name__}")
 
