@@ -3,6 +3,7 @@ from course.access import ACCESS
 from course.apis import APIS
 from course.automation import AUTOMATION
 from course.core import CORE
+from course.csvfiles import CSVFILES
 from course.distribution import DISTRIBUTION
 from course.incidents import INCIDENTS
 from course.ipaddr import IPADDR
@@ -17,6 +18,7 @@ COURSE = Course(
     units=[
         ACCESS,
         DISTRIBUTION,
+        CSVFILES,
         CORE,
         AUTOMATION,
         REGEX,

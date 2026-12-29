@@ -57,3 +57,17 @@ def test_pieces_skip_what_the_note_covers_and_report_what_has_no_explanation():
     said, unknown = pieces(['x = "a b".split()\nprint(len(x))'], note="<code>len()</code> counts.")
     assert any(".split()" in p for p in said) and not any("len(" in p for p in said) and unknown == []
     assert pieces(["x = frobnicate(1)"], note="")[1] != []
+
+
+def test_replacing_a_file_is_not_described_as_replacing_text():
+    text = " ".join(pieces(['import os\nos.replace("a.tmp", "a.csv")'])[0])
+    assert "os.replace(a, b)" in text and "swapped for b" not in text
+    assert "swapped for b" in " ".join(pieces(['x = "a".replace("a", "b")'])[0])
+
+
+def test_file_modes_say_what_happens_to_what_is_already_there():
+    def said(code):
+        return " ".join(pieces([code])[0])
+    assert "empties" in said('f = open("a.csv", "w")')
+    assert "adds to the end" in said('f = open("a.csv", "a")')
+    assert "empties" not in said('f = open("a.csv")')

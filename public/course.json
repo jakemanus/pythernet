@@ -2840,6 +2840,1513 @@
    ]
   },
   {
+   "id": "csvfiles",
+   "title": "CSV files",
+   "host": "files-01",
+   "lessons": [
+    {
+     "id": "csv-l01",
+     "title": "Read a CSV file",
+     "minutes": 8,
+     "steps": [
+      {
+       "id": "csv-l01-explain",
+       "body": "<p>Inventories, subnet lists and cable plans are often kept as CSV: one row per line, with commas between the fields. The structure is already there, so you don't have to pick text apart.</p><p><code>line.split(\",\")</code> works until a field has a comma of its own. CSV puts quotes around that field, like <code>\"rack 4, rear\"</code>, and split doesn't know about quotes.</p><p>Python's <code>csv</code> module does:</p><ul><li><code>csv.reader(f)</code> gives each row as a <b>list</b>: <code>row[0]</code>, <code>row[1]</code>. The header line counts as a row.</li><li><code>csv.DictReader(f)</code> gives each row as a <b>dict</b>, with the header line as the keys: <code>row[\"host\"]</code>. If the file has no header, name the columns yourself: <code>csv.DictReader(f, fieldnames=[\"host\", \"os\"])</code>.</li></ul><p>Open the file with <code>newline=\"\"</code>. It leaves line breaks for the csv module to deal with, as its documentation asks.</p>",
+       "example": "import csv\n\nline = 'leaf2,Cumulus,\"rack 4, rear\"'\nprint(line.split(\",\"))\nfor row in csv.reader([line]):\n    print(row)\n",
+       "type": "explain",
+       "example_output": "['leaf2', 'Cumulus', '\"rack 4', ' rear\"']\n['leaf2', 'Cumulus', 'rack 4, rear']\n"
+      },
+      {
+       "id": "csv-l01-predict",
+       "prompt": "This line has three fields: a host, its OS and its location. What does the code print?",
+       "code": "line = 'leaf2,Cumulus,\"rack 4, rear\"'\nfields = line.split(\",\")\nprint(len(fields))",
+       "options": [
+        "4",
+        "3",
+        "2"
+       ],
+       "answer": 0,
+       "setup": "",
+       "note": "<ul><li><code>x.split(\",\")</code> cuts the text at every comma. It knows nothing about quotes.</li><li><code>len(x)</code> counts the items in a list.</li></ul>",
+       "given": {},
+       "type": "predict",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "line",
+         "what": "text",
+         "value": "'leaf2,Cumulus,\"rack 4, rear\"'",
+         "more": ""
+        },
+        {
+         "name": "fields",
+         "what": "a list of the pieces of text that split() made",
+         "value": "",
+         "more": ""
+        }
+       ],
+       "pieces": [
+        "<code>print(x)</code> shows x on screen."
+       ]
+      },
+      {
+       "id": "csv-l01-tap",
+       "prompt": "Fill the blanks so it prints the OS of each device: SONiC, Cumulus, SONiC. The header line shouldn't be printed.",
+       "code": "import csv\nwith open(\"devices.csv\", newline=\"\") as f:\n    for row in csv.{0}(f):\n        print(row[{1}])",
+       "tokens": [
+        "DictReader",
+        "reader",
+        "\"os\"",
+        "1"
+       ],
+       "answer": [
+        "DictReader",
+        "\"os\""
+       ],
+       "setup": "import pathlib\npathlib.Path('devices.csv').write_text('host,os,location\\nleaf1,SONiC,rack 4\\nleaf2,Cumulus,\"rack 4, rear\"\\nspine1,SONiC,rack 9\\n')\n",
+       "note": "<ul><li><code>csv.reader(f)</code> gives every line as a list, the header line included. You pick a field by position: <code>row[0]</code>.</li><li><code>csv.DictReader(f)</code> uses the header line for the keys, then gives each later line as a dict. You pick a field by its key.</li></ul>",
+       "given": {
+        "devices.csv": "host,os,location\nleaf1,SONiC,rack 4\nleaf2,Cumulus,\"rack 4, rear\"\nspine1,SONiC,rack 9\n"
+       },
+       "type": "tap_fill",
+       "names_heading": "What each name holds once the blanks are right",
+       "names": [
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a dict with 3 keys",
+         "value": "{'host': 'leaf1', 'os': 'SONiC', 'location': 'rack 4'}",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+        "<code>print(x)</code> shows x on screen.",
+        "<code>d[key]</code> is the value stored under that key in a dict. <code>d[key] = x</code> stores one."
+       ]
+      },
+      {
+       "id": "csv-l01-another",
+       "prompt": "Different ways to collect every location. Which ones give the same places?",
+       "setup": "import pathlib\npathlib.Path('devices.csv').write_text('host,os,location\\nleaf1,SONiC,rack 4\\nleaf2,Cumulus,\"rack 4, rear\"\\nspine1,SONiC,rack 9\\n')\n",
+       "target": "places",
+       "reference": "import csv\nplaces = []\nwith open(\"devices.csv\", newline=\"\") as f:\n    for row in csv.DictReader(f):\n        places.append(row[\"location\"])",
+       "variants": [
+        {
+         "code": "import csv\nplaces = []\nwith open(\"devices.csv\", newline=\"\") as f:\n    rows = csv.reader(f)\n    next(rows)\n    for row in rows:\n        places.append(row[2])",
+         "same": true,
+         "why": "Same result. You skip the header yourself, and row[2] breaks if someone adds a column before it."
+        },
+        {
+         "code": "places = []\nwith open(\"devices.csv\") as f:\n    for line in f.readlines()[1:]:\n        places.append(line.strip().split(\",\")[2])",
+         "same": false,
+         "why": "leaf2 comes out as \"rack 4 with a stray quote, because split cut the field at its own comma."
+        }
+       ],
+       "when_to_use": "DictReader when the file has a header: the code says which column it means. csv.reader when there's no header, or when you'll write the rows straight back. split(\",\") only for a quick look at a file you know has no quotes.",
+       "note": "<ul><li><code>csv.DictReader</code> uses the header line for the keys, so it never gives it to you as a row.</li><li><code>next(rows)</code> takes one row from a reader. The loop after it carries on from the second.</li><li><code>f.readlines()[1:]</code> is a list of every line except the first.</li></ul>",
+       "given": {
+        "devices.csv": "host,os,location\nleaf1,SONiC,rack 4\nleaf2,Cumulus,\"rack 4, rear\"\nspine1,SONiC,rack 9\n"
+       },
+       "type": "another_way",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "places",
+         "what": "an empty list, with nothing in it",
+         "value": "[]",
+         "more": "That's how it starts. The code changes it later."
+        },
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a dict with 3 keys",
+         "value": "{'host': 'leaf1', 'os': 'SONiC', 'location': 'rack 4'}",
+         "more": "That's the first one. Each time round the loop gives the next."
+        },
+        {
+         "name": "rows",
+         "what": "a CSV reader that gives one list per row",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "line",
+         "what": "text",
+         "value": "'leaf1,SONiC,rack 4\\n'",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>[]</code> is an empty list.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>x.append(y)</code> adds y to the end of the list x.",
+        "<code>d[key]</code> is the value stored under that key in a dict. <code>d[key] = x</code> stores one.",
+        "<code>x[0]</code> is the first item of a list, <code>x[1]</code> the second and <code>x[-1]</code> the last.",
+        "<code>x.split()</code> chops text into a list of words. <code>x.split(\",\")</code> chops at commas.",
+        "<code>x.strip()</code> gives the text without spaces and line breaks at the ends."
+       ],
+       "result": "places = ['rack 4', 'rack 4, rear', 'rack 9']"
+      },
+      {
+       "id": "csv-l01-code",
+       "prompt": "Go through <code>devices.csv</code>, shown below, and fill in two things. <code>sonic</code>: a list of the host names whose OS is SONiC. <code>location</code>: a dict with each host name as the key and its location as the value. The results should be <code>[\"leaf1\", \"spine1\"]</code> and <code>{\"leaf1\": \"rack 4\", \"leaf2\": \"rack 4, rear\", \"spine1\": \"rack 9\"}</code>.",
+       "starter": "import csv\n\nsonic = []\nlocation = {}\nwith open(\"devices.csv\", newline=\"\") as f:\n    for row in csv.DictReader(f):\n        pass  # your code here\n\nprint(sonic)\nprint(location)\n",
+       "solution": "import csv\n\nsonic = []\nlocation = {}\nwith open(\"devices.csv\", newline=\"\") as f:\n    for row in csv.DictReader(f):\n        location[row[\"host\"]] = row[\"location\"]\n        if row[\"os\"] == \"SONiC\":\n            sonic.append(row[\"host\"])\n\nprint(sonic)\nprint(location)\n",
+       "checks": "check(\"sonic\", sonic, [\"leaf1\", \"spine1\"])\ncheck(\"location\", location, {\"leaf1\": \"rack 4\", \"leaf2\": \"rack 4, rear\", \"spine1\": \"rack 9\"})\n",
+       "hints": [
+        "Replace pass with two jobs: store this row's location, then check this row's OS.",
+        "location[row[\"host\"]] = row[\"location\"] stores one entry.",
+        "if row[\"os\"] == \"SONiC\": sonic.append(row[\"host\"])"
+       ],
+       "alternatives": [
+        "import csv\n\nwith open(\"devices.csv\", newline=\"\") as f:\n    rows = list(csv.DictReader(f))\n\nsonic = [row[\"host\"] for row in rows if row[\"os\"] == \"SONiC\"]\nlocation = {row[\"host\"]: row[\"location\"] for row in rows}\n\nprint(sonic)\nprint(location)\n"
+       ],
+       "setup": "import pathlib\npathlib.Path('devices.csv').write_text('host,os,location\\nleaf1,SONiC,rack 4\\nleaf2,Cumulus,\"rack 4, rear\"\\nspine1,SONiC,rack 9\\n')\n",
+       "note": "<ul><li><code>csv.DictReader(f)</code> gives one dict per row. Its keys are the words in the header line: <code>row[\"host\"]</code>.</li><li><code>d[key] = value</code> stores a value in a dict. <code>x.append(y)</code> adds y to a list.</li></ul>",
+       "given": {
+        "devices.csv": "host,os,location\nleaf1,SONiC,rack 4\nleaf2,Cumulus,\"rack 4, rear\"\nspine1,SONiC,rack 9\n"
+       },
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "sonic",
+         "what": "an empty list, with nothing in it",
+         "value": "[]",
+         "more": ""
+        },
+        {
+         "name": "location",
+         "what": "an empty dict, with nothing in it",
+         "value": "{}",
+         "more": ""
+        },
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a dict with 3 keys",
+         "value": "{'host': 'leaf1', 'os': 'SONiC', 'location': 'rack 4'}",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>[]</code> is an empty list.",
+        "<code>{}</code> is an empty dict.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+        "<code>pass</code> means \"do nothing\".",
+        "<code>print(x)</code> shows x on screen."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "csv-l02",
+     "title": "Whole file or row by row",
+     "minutes": 9,
+     "steps": [
+      {
+       "id": "csv-l02-explain",
+       "body": "<p>There are two ways to get through a file.</p><p><b>Read it all in.</b> <code>f.read()</code>, <code>f.readlines()</code> and <code>list(csv.reader(f))</code> put the whole file in memory. You can then sort it, count it and go over it as often as you like. That's the simple choice for a file of a few thousand rows.</p><p><b>Go row by row.</b> <code>for row in csv.reader(f):</code> holds one row at a time. A 10 GB file needs no more memory than a small one, and you can stop as soon as you have what you came for. The price: you get one pass, in order.</p><p>An open file remembers how far you've read. Once you reach the end there's nothing left, so a second loop over the same open file gets no rows. Open the file again, or keep the rows in a list.</p><p>When you look for a row, check that the columns you compare really pick out <b>one</b> row. The same rack name can exist at two sites.</p>",
+       "example": "import csv\n\nlines = [\"cidr,name,site\", \"10.10.0.0/23,rack1,lon1\", \"10.20.0.0/23,rack1,fra1\"]\nfor row in csv.DictReader(lines):\n    if row[\"name\"] == \"rack1\" and row[\"site\"] == \"fra1\":\n        print(row[\"cidr\"])\n",
+       "type": "explain",
+       "example_output": "10.20.0.0/23\n"
+      },
+      {
+       "id": "csv-l02-predict",
+       "prompt": "The file has 6 lines, header included. What does this print?",
+       "code": "with open(\"subnets.csv\") as f:\n    first = len(f.readlines())\n    second = len(f.readlines())\nprint(first, second)",
+       "options": [
+        "6 0",
+        "6 6",
+        "3 3",
+        "6 12"
+       ],
+       "answer": 0,
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li><code>f.readlines()</code> gives a list of the lines from where you are in the file to its end.</li><li>An open file remembers how far you've read.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "predict",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "first",
+         "what": "how many lines the first readlines() gave",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "second",
+         "what": "how many lines the second readlines() gave",
+         "value": "",
+         "more": ""
+        }
+       ],
+       "pieces": [
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>len(x)</code> counts the items in a list or dict, or the characters in text.",
+        "<code>print(x)</code> shows x on screen."
+       ]
+      },
+      {
+       "id": "csv-l02-tap",
+       "prompt": "Fill the blanks so it finds rack2 at lon1 and stops there. It should print 10.10.2.0/23 and then 3, because that's the third row and the loop goes no further.",
+       "code": "import csv\nchecked = 0\nwith open(\"subnets.csv\", newline=\"\") as f:\n    for row in csv.DictReader(f):\n        checked += 1\n        if row[\"name\"] == \"rack2\" {0} row[\"site\"] == \"lon1\":\n            print(row[\"cidr\"])\n            {1}\nprint(checked)",
+       "tokens": [
+        "and",
+        "or",
+        "break",
+        "continue"
+       ],
+       "answer": [
+        "and",
+        "break"
+       ],
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li><code>a and b</code> is true only when both are. <code>a or b</code> is true when at least one is.</li><li><code>break</code> stops the loop. <code>continue</code> skips to the next turn of the loop.</li><li><code>checked += 1</code> adds one to checked.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "tap_fill",
+       "names_heading": "What each name holds once the blanks are right",
+       "names": [
+        {
+         "name": "checked",
+         "what": "a number",
+         "value": "0",
+         "more": "That's how it starts. The code changes it later."
+        },
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a dict with 3 keys",
+         "value": "{'cidr': '10.10.0.0/21', 'name': 'fabric', 'site': 'lon1'}",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+        "<code>csv.DictReader(f)</code> gives each row of a CSV file as a dict, with the header line's words as the keys.",
+        "<code>if test:</code> runs the indented lines only when the test is true. <code>else:</code> runs when it isn't.",
+        "<code>a == b</code> is True when both are equal. A single <code>=</code> stores a value instead.",
+        "<code>d[key]</code> is the value stored under that key in a dict. <code>d[key] = x</code> stores one.",
+        "<code>print(x)</code> shows x on screen."
+       ]
+      },
+      {
+       "id": "csv-l02-another",
+       "prompt": "Different ways to count the subnets in the file. Which ones give the same count?",
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "target": "count",
+       "reference": "import csv\nwith open(\"subnets.csv\", newline=\"\") as f:\n    rows = list(csv.DictReader(f))\ncount = len(rows)",
+       "variants": [
+        {
+         "code": "import csv\ncount = 0\nwith open(\"subnets.csv\", newline=\"\") as f:\n    for row in csv.DictReader(f):\n        count += 1",
+         "same": true,
+         "why": "Same count, holding one row at a time. This one still works when the file is bigger than your memory."
+        },
+        {
+         "code": "with open(\"subnets.csv\") as f:\n    count = len(f.readlines())",
+         "same": false,
+         "why": "This counts the header line too, so it's one too many."
+        }
+       ],
+       "when_to_use": "Read it all in when the file is small or you need the rows more than once. Go row by row when the file is big, when it might grow, or when you can stop early.",
+       "note": "<ul><li><code>csv.DictReader(f)</code> uses the header line for the keys, so it isn't one of the rows you get.</li><li><code>list(x)</code> collects everything x hands out into a list.</li><li><code>f.readlines()</code> gives a list of every line in the file.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "another_way",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "rows",
+         "what": "a list of 5 dicts",
+         "value": "[{'cidr': '10.10.0.0/21',\n  'name': 'fabric',\n  'site': 'lon1'},\n {'cidr': '10.10.0.0/23',\n  'name': 'rack1',\n  'site': 'lon1'},\n {'cidr': '10.10.2.0/23',\n  'name': 'rack2',\n  'site': 'lon1'},\n {'cidr': '10.20.0.0/21',\n  'name': 'fabric',\n  'site': 'fra1'},\n {'cidr': '10.20.0.0/23',\n  'name': 'rack1',\n…",
+         "more": ""
+        },
+        {
+         "name": "count",
+         "what": "a number",
+         "value": "5",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a dict with 3 keys",
+         "value": "{'cidr': '10.10.0.0/21', 'name': 'fabric', 'site': 'lon1'}",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>len(x)</code> counts the items in a list or dict, or the characters in text.",
+        "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+        "<code>x += 1</code> means <code>x = x + 1</code>."
+       ],
+       "result": "count = 5"
+      },
+      {
+       "id": "csv-l02-code",
+       "prompt": "Finish <code>find(name, site)</code>. It returns the <code>cidr</code> of the row where <b>both</b> the name and the site match, as text, and stops reading there. If no row matches it returns <code>None</code>. <code>find(\"rack1\", \"fra1\")</code> should return <code>\"10.20.0.0/23\"</code>, and <code>find(\"rack9\", \"fra1\")</code> should return <code>None</code>.",
+       "starter": "import csv\n\n\ndef find(name, site):\n    with open(\"subnets.csv\", newline=\"\") as f:\n        for row in csv.DictReader(f):\n            pass  # your code here\n    return None\n\n\nprint(find(\"rack1\", \"fra1\"))\nprint(find(\"rack9\", \"fra1\"))\n",
+       "solution": "import csv\n\n\ndef find(name, site):\n    with open(\"subnets.csv\", newline=\"\") as f:\n        for row in csv.DictReader(f):\n            if row[\"name\"] == name and row[\"site\"] == site:\n                return row[\"cidr\"]\n    return None\n\n\nprint(find(\"rack1\", \"fra1\"))\nprint(find(\"rack9\", \"fra1\"))\n",
+       "checks": "check(\"rack1 at fra1\", find(\"rack1\", \"fra1\"), \"10.20.0.0/23\")\ncheck(\"rack1 at lon1\", find(\"rack1\", \"lon1\"), \"10.10.0.0/23\")\ncheck(\"a rack that isn't there\", find(\"rack9\", \"fra1\"), None)\ncheck(\"a rack at the wrong site\", find(\"rack2\", \"fra1\"), None)\n",
+       "hints": [
+        "Replace pass with an if that checks two things joined by and.",
+        "The test is row[\"name\"] == name and row[\"site\"] == site.",
+        "Inside the if: return row[\"cidr\"]. The return None at the end already covers \"no match\"."
+       ],
+       "alternatives": [
+        "import csv\n\n\ndef find(name, site):\n    with open(\"subnets.csv\", newline=\"\") as f:\n        for cidr, row_name, row_site in csv.reader(f):\n            if (row_name, row_site) == (name, site):\n                return cidr\n    return None\n\n\nprint(find(\"rack1\", \"fra1\"))\nprint(find(\"rack9\", \"fra1\"))\n"
+       ],
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li><code>csv.DictReader(f)</code> gives one dict per row: <code>row[\"cidr\"]</code>, <code>row[\"name\"]</code>, <code>row[\"site\"]</code>.</li><li><code>return x</code> ends the function straight away, even in the middle of a loop. <code>with</code> still closes the file.</li><li><code>a and b</code> is true only when both are.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "name",
+         "what": "text",
+         "value": "'rack1'",
+         "more": "That's what the function is given here."
+        },
+        {
+         "name": "site",
+         "what": "text",
+         "value": "'fra1'",
+         "more": "That's what the function is given here."
+        },
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a dict with 3 keys",
+         "value": "{'cidr': '10.10.0.0/21', 'name': 'fabric', 'site': 'lon1'}",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>def name(inputs):</code> makes a function. Its lines run when the function is called, not before.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+        "<code>pass</code> means \"do nothing\".",
+        "<code>None</code> is Python's word for \"nothing here\".",
+        "<code>print(x)</code> shows x on screen.",
+        "<code>find(...)</code> runs the function called find, defined on this page."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "csv-l03",
+     "title": "Add a row",
+     "minutes": 9,
+     "steps": [
+      {
+       "id": "csv-l03-explain",
+       "body": "<p>The second thing you give <code>open()</code> is the <b>mode</b>:</p><ul><li><code>\"r\"</code> reads. It's what you get if you say nothing.</li><li><code>\"a\"</code> appends: what you write goes after what's already there.</li><li><code>\"w\"</code> writes a new file. If the file exists, it's emptied <b>the moment you open it</b>, before you've written anything.</li></ul><p>Adding a row is the one change that doesn't need a rewrite. Append touches only the end of the file, so it's as quick on a million rows as on ten.</p><p><code>csv.writer(f).writerow([\"10.10.4.0/23\", \"rack3\", \"lon1\"])</code> writes the commas, the line break, and quotes around any field that needs them.</p><p>Two things to watch. If the last line of the file has no line break, your new row lands on the end of that line. And <code>csv.writer</code> ends lines the Windows way (<code>\\r\\n</code>) unless you say <code>csv.writer(f, lineterminator=\"\\n\")</code>.</p>",
+       "example": "import csv\n\nwith open(\"subnets.csv\", \"w\", newline=\"\") as f:\n    csv.writer(f).writerow([\"10.10.0.0/23\", \"rack1\", \"lon1\"])\nwith open(\"subnets.csv\", \"a\", newline=\"\") as f:\n    csv.writer(f).writerow([\"10.10.2.0/23\", \"rack2, rear\", \"lon1\"])\n\nwith open(\"subnets.csv\") as f:\n    print(f.read())\n",
+       "type": "explain",
+       "example_output": "10.10.0.0/23,rack1,lon1\n10.10.2.0/23,\"rack2, rear\",lon1\n\n"
+      },
+      {
+       "id": "csv-l03-predict",
+       "prompt": "The file below holds 137 characters. This opens it with \"w\", writes nothing, then reads it back. What does it print?",
+       "code": "with open(\"subnets.csv\", \"w\") as f:\n    pass\nwith open(\"subnets.csv\") as f:\n    print(len(f.read()))",
+       "options": [
+        "0",
+        "137",
+        "FileNotFoundError"
+       ],
+       "answer": 0,
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li><code>open(name, \"w\")</code> starts a new, empty file, even if there was one with that name.</li><li><code>pass</code> means \"do nothing\".</li><li><code>len(text)</code> counts characters.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "predict",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        }
+       ],
+       "pieces": [
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>print(x)</code> shows x on screen.",
+        "<code>f.read()</code> gives the whole file as one piece of text."
+       ]
+      },
+      {
+       "id": "csv-l03-bug",
+       "prompt": "This should add rack3 to the 6 lines already in the file and print 7. It prints 1 instead, and the other rows are gone. Tap the broken line.",
+       "code": "import csv\nnew = [\"10.10.4.0/23\", \"rack3\", \"lon1\"]\nwith open(\"subnets.csv\", \"w\", newline=\"\") as f:\n    csv.writer(f).writerow(new)\nwith open(\"subnets.csv\") as f:\n    print(len(f.readlines()))",
+       "bug_line": 2,
+       "fixed_line": "with open(\"subnets.csv\", \"a\", newline=\"\") as f:",
+       "explanation": "\"w\" emptied the file as soon as it opened. \"a\" keeps what's there and writes after it.",
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li><code>\"r\"</code> reads a file, <code>\"a\"</code> adds to the end of it, <code>\"w\"</code> starts it again from empty.</li><li><code>csv.writer(f).writerow(x)</code> writes the list x as one row.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "spot_bug",
+       "names_heading": "What each name should hold once the bug is fixed",
+       "names": [
+        {
+         "name": "new",
+         "what": "a list of 3 pieces of text",
+         "value": "['10.10.4.0/23', 'rack3', 'lon1']",
+         "more": ""
+        },
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>[a, b]</code> is a list: items in order.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>print(x)</code> shows x on screen.",
+        "<code>len(x)</code> counts the items in a list or dict, or the characters in text.",
+        "<code>f.readlines()</code> gives a list of the lines."
+       ]
+      },
+      {
+       "id": "csv-l03-tap",
+       "prompt": "Fill the blanks so it adds one device to the end of the file and keeps the rest. The new last line should be leaf3,SONiC,\"rack 5, rear\".",
+       "code": "import csv\nwith open(\"devices.csv\", {0}, newline=\"\") as f:\n    csv.writer(f).{1}([\"leaf3\", \"SONiC\", \"rack 5, rear\"])\nwith open(\"devices.csv\") as f:\n    print(f.read())",
+       "tokens": [
+        "\"a\"",
+        "\"w\"",
+        "writerow",
+        "writerows"
+       ],
+       "answer": [
+        "\"a\"",
+        "writerow"
+       ],
+       "setup": "import pathlib\npathlib.Path('devices.csv').write_text('host,os,location\\nleaf1,SONiC,rack 4\\nleaf2,Cumulus,\"rack 4, rear\"\\nspine1,SONiC,rack 9\\n')\n",
+       "note": "<ul><li><code>\"a\"</code> adds to the end of a file. <code>\"w\"</code> starts it again from empty.</li><li><code>.writerow(x)</code> writes one row: x is a list of fields. <code>.writerows(x)</code> writes several: x is a list of rows.</li></ul>",
+       "given": {
+        "devices.csv": "host,os,location\nleaf1,SONiC,rack 4\nleaf2,Cumulus,\"rack 4, rear\"\nspine1,SONiC,rack 9\n"
+       },
+       "type": "tap_fill",
+       "names_heading": "What each name holds once the blanks are right",
+       "names": [
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>csv.writer(f)</code> writes rows to a file as CSV, with quotes where they're needed.",
+        "<code>[a, b]</code> is a list: items in order.",
+        "<code>print(x)</code> shows x on screen.",
+        "<code>f.read()</code> gives the whole file as one piece of text."
+       ]
+      },
+      {
+       "id": "csv-l03-another",
+       "prompt": "Different ways to add the row in new. Which ones leave the same rows in the file?",
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\nnew = [\"10.10.4.0/23\", \"rack3, rear\", \"lon1\"]\n",
+       "target": "rows",
+       "reference": "import csv\nwith open(\"subnets.csv\", \"a\", newline=\"\") as f:\n    csv.writer(f).writerow(new)\nwith open(\"subnets.csv\", newline=\"\") as f:\n    rows = list(csv.reader(f))",
+       "variants": [
+        {
+         "code": "import csv\nwith open(\"subnets.csv\", newline=\"\") as f:\n    rows = list(csv.reader(f))\nrows.append(new)\nwith open(\"subnets.csv\", \"w\", newline=\"\") as f:\n    csv.writer(f).writerows(rows)\nwith open(\"subnets.csv\", newline=\"\") as f:\n    rows = list(csv.reader(f))",
+         "same": true,
+         "why": "Same rows, but it reads and rewrites the whole file to add one line. If it stops halfway through writing, you lose rows."
+        },
+        {
+         "code": "import csv\nwith open(\"subnets.csv\", \"a\") as f:\n    f.write(\",\".join(new) + \"\\n\")\nwith open(\"subnets.csv\", newline=\"\") as f:\n    rows = list(csv.reader(f))",
+         "same": false,
+         "why": "Nothing puts quotes around rack3, rear, so the new row reads back as four fields instead of three."
+        }
+       ],
+       "when_to_use": "Append with csv.writer when you're only adding. Rewrite when the new row has to go somewhere other than the end, such as in sorted order.",
+       "note": "<ul><li><code>\"a\"</code> adds to the end of a file. <code>\"w\"</code> starts it again from empty.</li><li><code>.writerow(x)</code> writes the list x as one row. <code>.writerows(x)</code> writes a list of rows.</li><li><code>\",\".join(new)</code> puts the pieces of new together with commas between them. It doesn't add quotes.</li><li>Each version ends by reading the file back into rows, a list of lists.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n",
+        "Already set for you": "new = [\"10.10.4.0/23\",\n       \"rack3, rear\", \"lon1\"]"
+       },
+       "type": "another_way",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "rows",
+         "what": "a list of 7 lists",
+         "value": "[['cidr', 'name', 'site'],\n ['10.10.0.0/21', 'fabric', 'lon1'],\n ['10.10.0.0/23', 'rack1', 'lon1'],\n ['10.10.2.0/23', 'rack2', 'lon1'],\n ['10.20.0.0/21', 'fabric', 'fra1'],\n ['10.20.0.0/23', 'rack1', 'fra1'],\n ['10.10.4.0/23', 'rack3, rear', 'lon1']]",
+         "more": ""
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>csv.writer(f)</code> writes rows to a file as CSV, with quotes where they're needed.",
+        "<code>csv.reader(f)</code> gives each line of a CSV file as a list of its fields.",
+        "<code>x.append(y)</code> adds y to the end of the list x.",
+        "<code>f.write(text)</code> writes text to the file. It adds no line break of its own.",
+        "<code>+</code> adds numbers, or joins two pieces of text.",
+        "<code>\\n</code> inside quotes is a line break."
+       ],
+       "result": "rows = [['cidr', 'name', 'site'], ['10.10.0.0/21', 'fabric', 'lon1'], ['10.10.0.0/23', 'rack1', 'lon1'], ['10.10.2.0/23', 'rack2', 'lon1'], ['10.20.0.0/21', 'fabric', 'fra1'], ['10.20.0.0/23', 'rack1', 'fra1'], ['10.10.4.0/23', 'rack3, rear', 'lon1']]"
+      },
+      {
+       "id": "csv-l03-code",
+       "prompt": "Write <code>add(cidr, name, site)</code>. If the file already has a row with that name <b>and</b> site, leave the file alone and return <code>False</code>. Otherwise add the row <code>cidr,name,site</code> to the end of the file and return <code>True</code>. The two calls at the bottom should print <code>True</code>, then <code>False</code>.",
+       "starter": "import csv\n\n\ndef add(cidr, name, site):\n    # your code here\n    return True\n\n\nprint(add(\"10.10.4.0/23\", \"rack3\", \"lon1\"))\nprint(add(\"10.10.6.0/23\", \"rack1\", \"lon1\"))\n",
+       "solution": "import csv\n\n\ndef add(cidr, name, site):\n    with open(\"subnets.csv\", newline=\"\") as f:\n        for row in csv.reader(f):\n            if row[1] == name and row[2] == site:\n                return False\n    with open(\"subnets.csv\", \"a\", newline=\"\") as f:\n        csv.writer(f).writerow([cidr, name, site])\n    return True\n\n\nprint(add(\"10.10.4.0/23\", \"rack3\", \"lon1\"))\nprint(add(\"10.10.6.0/23\", \"rack1\", \"lon1\"))\n",
+       "checks": "import csv, os, pathlib\ndef _rows():\n    return list(csv.reader(pathlib.Path(\"subnets.csv\").read_text().splitlines()))\ncheck(\"the last row\", _rows()[-1], [\"10.10.4.0/23\", \"rack3\", \"lon1\"])\ncheck(\"lines in the file\", len(_rows()), 7)\ncheck(\"same name, other site\", add(\"10.20.2.0/23\", \"rack2\", \"fra1\"), True)\ncheck(\"same name and site\", add(\"10.99.0.0/23\", \"rack2\", \"fra1\"), False)\ncheck(\"a name with a comma\", add(\"10.20.4.0/23\", \"rack3, rear\", \"fra1\"), True)\ncheck(\"how it reads back\", _rows()[-1], [\"10.20.4.0/23\", \"rack3, rear\", \"fra1\"])\ncheck(\"lines in the file now\", len(_rows()), 9)\n",
+       "hints": [
+        "Two parts: open the file to read and look for a match, then open it again to append.",
+        "In the first part: if row[1] == name and row[2] == site: return False",
+        "Second part: with open(\"subnets.csv\", \"a\", newline=\"\") as f: and inside it csv.writer(f).writerow([cidr, name, site])"
+       ],
+       "alternatives": [],
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li><code>for row in csv.reader(f):</code> gives each line as a list: <code>row[0]</code> is the cidr, <code>row[1]</code> the name, <code>row[2]</code> the site.</li><li><code>return False</code> ends the function straight away, so nothing after it runs.</li><li><code>open(name, \"a\", newline=\"\")</code> opens a file to add to its end. <code>csv.writer(f).writerow([a, b, c])</code> writes one row.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "cidr",
+         "what": "text",
+         "value": "'10.10.4.0/23'",
+         "more": "That's what the function is given here."
+        },
+        {
+         "name": "name",
+         "what": "text",
+         "value": "'rack3'",
+         "more": "That's what the function is given here."
+        },
+        {
+         "name": "site",
+         "what": "text",
+         "value": "'lon1'",
+         "more": "That's what the function is given here."
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>def name(inputs):</code> makes a function. Its lines run when the function is called, not before.",
+        "<code>print(x)</code> shows x on screen."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "csv-l04",
+     "title": "Delete a row",
+     "minutes": 10,
+     "steps": [
+      {
+       "id": "csv-l04-explain",
+       "body": "<p>Python has no \"delete this line\" for files, and no <code>f.remove()</code>. A file is one long run of characters on disk. Take a line out of the middle and everything after it has to move up to close the gap, so someone has to write it all again. Your editor does the same each time you press save.</p><p>So deleting a row means writing the file again without it:</p><ul><li><b>Read</b> every row into a list.</li><li><b>Keep</b> the rows you want in a second list.</li><li><b>Write</b> the kept rows back with <code>\"w\"</code>.</li></ul><p>The order matters. <code>\"w\"</code> empties the file when it opens, so if you open it for writing before you've read it, there's nothing left to read.</p><p>Say what to <b>keep</b> rather than removing rows from the list while you loop over it. Removing one shifts the rest along, and the loop then skips the next row.</p>",
+       "example": "rows = [\n    [\"10.10.0.0/23\", \"rack1\", \"lon1\"],\n    [\"10.10.2.0/23\", \"rack2\", \"lon1\"],\n]\nkept = [row for row in rows if row[1:] != [\"rack1\", \"lon1\"]]\nprint(kept)\n",
+       "type": "explain",
+       "example_output": "[['10.10.2.0/23', 'rack2', 'lon1']]\n"
+      },
+      {
+       "id": "csv-l04-reorder",
+       "prompt": "Put the lines in order so this deletes 10.10.2.0/23 from the file and prints 5, the number of lines it kept.",
+       "lines": [
+        "import csv",
+        "with open(\"subnets.csv\", newline=\"\") as f:",
+        "    rows = list(csv.reader(f))",
+        "kept = [row for row in rows if row[0] != \"10.10.2.0/23\"]",
+        "with open(\"subnets.csv\", \"w\", newline=\"\") as f:",
+        "    csv.writer(f).writerows(kept)",
+        "print(len(kept))"
+       ],
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li>Opening a file with <code>\"w\"</code> empties it straight away.</li><li><code>list(csv.reader(f))</code> reads every line into a list of rows. <code>row[0]</code> is the first field.</li><li><code>.writerows(kept)</code> writes a list of rows.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "reorder",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "rows",
+         "what": "a list of 6 lists",
+         "value": "[['cidr', 'name', 'site'],\n ['10.10.0.0/21', 'fabric', 'lon1'],\n ['10.10.0.0/23', 'rack1', 'lon1'],\n ['10.10.2.0/23', 'rack2', 'lon1'],\n ['10.20.0.0/21', 'fabric', 'fra1'],\n ['10.20.0.0/23', 'rack1', 'fra1']]",
+         "more": ""
+        },
+        {
+         "name": "kept",
+         "what": "a list of 5 lists",
+         "value": "[['cidr', 'name', 'site'],\n ['10.10.0.0/21', 'fabric', 'lon1'],\n ['10.10.0.0/23', 'rack1', 'lon1'],\n ['10.20.0.0/21', 'fabric', 'fra1'],\n ['10.20.0.0/23', 'rack1', 'fra1']]",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a list of 3 pieces of text",
+         "value": "['cidr', 'name', 'site']",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>[f(x) for x in items if test]</code> builds a list: f(x) for each item that passes the test.",
+        "<code>a != b</code> is True when they're different.",
+        "<code>csv.writer(f)</code> writes rows to a file as CSV, with quotes where they're needed.",
+        "<code>print(x)</code> shows x on screen.",
+        "<code>len(x)</code> counts the items in a list or dict, or the characters in text."
+       ]
+      },
+      {
+       "id": "csv-l04-bug",
+       "prompt": "This should delete only rack1 at lon1 and print 5, the number of lines left. It prints 4, because rack1 at fra1 went too. Tap the broken line.",
+       "code": "import csv\nwith open(\"subnets.csv\", newline=\"\") as f:\n    rows = list(csv.reader(f))\nkept = [row for row in rows if row[1] != \"rack1\"]\nwith open(\"subnets.csv\", \"w\", newline=\"\") as f:\n    csv.writer(f).writerows(kept)\nprint(len(kept))",
+       "bug_line": 3,
+       "fixed_line": "kept = [row for row in rows if row[1:] != [\"rack1\", \"lon1\"]]",
+       "explanation": "The name alone matches two rows. Compare the name and the site together so only one row goes.",
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li><code>row[1]</code> is the name and <code>row[2]</code> is the site. <code>row[1:]</code> is a list of both.</li><li><code>[row for row in rows if test]</code> keeps the rows where the test is true.</li><li>The header line is one of the rows.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "spot_bug",
+       "names_heading": "What each name should hold once the bug is fixed",
+       "names": [
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "rows",
+         "what": "a list of 6 lists",
+         "value": "[['cidr', 'name', 'site'],\n ['10.10.0.0/21', 'fabric', 'lon1'],\n ['10.10.0.0/23', 'rack1', 'lon1'],\n ['10.10.2.0/23', 'rack2', 'lon1'],\n ['10.20.0.0/21', 'fabric', 'fra1'],\n ['10.20.0.0/23', 'rack1', 'fra1']]",
+         "more": ""
+        },
+        {
+         "name": "kept",
+         "what": "a list of 5 lists",
+         "value": "[['cidr', 'name', 'site'],\n ['10.10.0.0/21', 'fabric', 'lon1'],\n ['10.10.2.0/23', 'rack2', 'lon1'],\n ['10.20.0.0/21', 'fabric', 'fra1'],\n ['10.20.0.0/23', 'rack1', 'fra1']]",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a list of 3 pieces of text",
+         "value": "['cidr', 'name', 'site']",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>csv.reader(f)</code> gives each line of a CSV file as a list of its fields.",
+        "<code>a != b</code> is True when they're different.",
+        "<code>[a, b]</code> is a list: items in order.",
+        "<code>open(name, \"w\")</code> opens a file to write a new version of it. If the file exists, that empties it straight away.",
+        "<code>.writerows(x)</code> writes a list of rows.",
+        "<code>csv.writer(f)</code> writes rows to a file as CSV, with quotes where they're needed.",
+        "<code>print(x)</code> shows x on screen.",
+        "<code>len(x)</code> counts the items in a list or dict, or the characters in text."
+       ]
+      },
+      {
+       "id": "csv-l04-another",
+       "prompt": "Different ways to keep everything except rack1 at lon1. Which ones give the same kept?",
+       "setup": "rows = [\n    [\"10.10.0.0/23\", \"rack1\", \"lon1\"],\n    [\"10.10.2.0/23\", \"rack2\", \"lon1\"],\n    [\"10.20.0.0/23\", \"rack1\", \"fra1\"],\n]\n",
+       "target": "kept",
+       "reference": "kept = [row for row in rows if row[1:] != [\"rack1\", \"lon1\"]]",
+       "variants": [
+        {
+         "code": "kept = []\nfor row in rows:\n    if not (row[1] == \"rack1\" and row[2] == \"lon1\"):\n        kept.append(row)",
+         "same": true,
+         "why": "Same rows. It spells out which row you don't want, then says not that one."
+        },
+        {
+         "code": "kept = [row for row in rows if row[1] != \"rack1\" and row[2] != \"lon1\"]",
+         "same": false,
+         "why": "This keeps a row only when the name and the site are both different, so all three rows are thrown away."
+        },
+        {
+         "code": "kept = [row for row in rows if row[1] != \"rack1\" or row[2] != \"lon1\"]",
+         "same": true,
+         "why": "Correct: a row stays if either field is different. It's easy to misread, which is why the first version is safer."
+        }
+       ],
+       "when_to_use": "Compare the fields together as one list, or write the match and put not in front. Two != joined by and is a common way to delete too much.",
+       "note": "<ul><li><code>row[1:]</code> is a list of everything from position 1 on: here the name and the site.</li><li><code>a and b</code> is true only when both are. <code>a or b</code> is true when at least one is. <code>not x</code> swaps True and False.</li><li>A row is kept when the test is true.</li></ul>",
+       "given": {
+        "Already set for you": "rows = [\n    [\"10.10.0.0/23\", \"rack1\", \"lon1\"],\n    [\"10.10.2.0/23\", \"rack2\", \"lon1\"],\n    [\"10.20.0.0/23\", \"rack1\", \"fra1\"],\n]\n"
+       },
+       "type": "another_way",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "rows",
+         "what": "a list of 3 lists, written out in the code",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "kept",
+         "what": "a list of 2 lists, written out in the code",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a list of 3 pieces of text",
+         "value": "['10.10.0.0/23', 'rack1', 'lon1']",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>[f(x) for x in items if test]</code> builds a list: f(x) for each item that passes the test.",
+        "<code>a != b</code> is True when they're different.",
+        "<code>[a, b]</code> is a list: items in order.",
+        "<code>[]</code> is an empty list.",
+        "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+        "<code>if test:</code> runs the indented lines only when the test is true. <code>else:</code> runs when it isn't.",
+        "<code>a == b</code> is True when both are equal. A single <code>=</code> stores a value instead.",
+        "<code>x[0]</code> is the first item of a list, <code>x[1]</code> the second and <code>x[-1]</code> the last.",
+        "<code>x.append(y)</code> adds y to the end of the list x.",
+        "<code>a or b</code> is true when at least one is."
+       ],
+       "result": "kept = [['10.10.2.0/23', 'rack2', 'lon1'], ['10.20.0.0/23', 'rack1', 'fra1']]"
+      },
+      {
+       "id": "csv-l04-code",
+       "prompt": "Write <code>delete(name, site)</code>. It takes the row with that name <b>and</b> site out of <code>subnets.csv</code>, keeps every other line in order (the header too) and returns <code>True</code>. If no row matches, it returns <code>False</code> and leaves the file as it was. The two calls at the bottom should print <code>True</code>, then <code>False</code>.",
+       "starter": "import csv\n\n\ndef delete(name, site):\n    # your code here\n    return False\n\n\nprint(delete(\"rack1\", \"lon1\"))\nprint(delete(\"rack9\", \"lon1\"))\n",
+       "solution": "import csv\n\n\ndef delete(name, site):\n    with open(\"subnets.csv\", newline=\"\") as f:\n        rows = list(csv.reader(f))\n    kept = [row for row in rows if row[1:] != [name, site]]\n    if len(kept) == len(rows):\n        return False\n    with open(\"subnets.csv\", \"w\", newline=\"\") as f:\n        csv.writer(f).writerows(kept)\n    return True\n\n\nprint(delete(\"rack1\", \"lon1\"))\nprint(delete(\"rack9\", \"lon1\"))\n",
+       "checks": "import csv, os, pathlib\ndef _rows():\n    return list(csv.reader(pathlib.Path(\"subnets.csv\").read_text().splitlines()))\ncheck(\"names left\", [r[1] + \" \" + r[2] for r in _rows()], [\"name site\", \"fabric lon1\", \"rack2 lon1\", \"fabric fra1\", \"rack1 fra1\"])\ncheck(\"a row that isn't there\", delete(\"rack2\", \"fra1\"), False)\ncheck(\"lines after that\", len(_rows()), 5)\ncheck(\"the last row\", delete(\"rack1\", \"fra1\"), True)\ncheck(\"lines at the end\", len(_rows()), 4)\n",
+       "hints": [
+        "Three steps: read all the rows into a list, build a second list of the rows to keep, write that list back.",
+        "kept = [row for row in rows if row[1:] != [name, site]]",
+        "Before you write: if len(kept) == len(rows): return False. After you write: return True."
+       ],
+       "alternatives": [],
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li><code>rows = list(csv.reader(f))</code> reads every line into a list of rows. <code>row[1:]</code> is the list <code>[name, site]</code>.</li><li><code>open(name, \"w\", newline=\"\")</code> empties the file, so read it first.</li><li><code>csv.writer(f).writerows(kept)</code> writes a list of rows.</li><li>If <code>len(kept) == len(rows)</code>, nothing was taken out.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "name",
+         "what": "text",
+         "value": "'rack1'",
+         "more": "That's what the function is given here."
+        },
+        {
+         "name": "site",
+         "what": "text",
+         "value": "'lon1'",
+         "more": "That's what the function is given here."
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>def name(inputs):</code> makes a function. Its lines run when the function is called, not before.",
+        "<code>return x</code> ends the function and hands x back to whoever called it.",
+        "<code>print(x)</code> shows x on screen.",
+        "<code>delete(...)</code> runs the function called delete, defined on this page."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "csv-l05",
+     "title": "Big files and safe rewrites",
+     "minutes": 10,
+     "steps": [
+      {
+       "id": "csv-l05-explain",
+       "body": "<p>There are three ways to take out or change a row. Each costs something different.</p><p><b>Read it all, write it back.</b> The shortest code, and fine for a small file. It holds the whole file in memory, and from the moment <code>\"w\"</code> empties the file until the last row is written, a crash loses data.</p><p><b>Copy row by row to a temporary file, then swap.</b> It holds one row at a time, so the size of the file doesn't matter. The original isn't touched until <code>os.replace(\"subnets.tmp\", \"subnets.csv\")</code> puts the finished copy in its place in one step. Anyone reading the file sees the old version or the new one, never half of it. It needs disk space for a second copy, in the same folder.</p><p><b>Edit the file in place.</b> This only works when the new text is exactly as long as the old. Take a line out and everything after it still has to be rewritten, with no copy to go back to. It's rarely worth it.</p><p>You can mix them: read a small file into a list, write the temporary file, then swap. That's a good habit for any file you'd miss.</p><p>If you change rows all day long, or several people do at once, the data belongs in a database, which is built to change one row without rewriting the rest.</p>",
+       "example": "import os\n\nwith open(\"site.txt\", \"w\") as f:\n    f.write(\"old\")\nwith open(\"site.tmp\", \"w\") as f:\n    f.write(\"new\")\nos.replace(\"site.tmp\", \"site.txt\")\n\nwith open(\"site.txt\") as f:\n    print(f.read())\nprint(os.listdir())\n",
+       "type": "explain",
+       "example_output": "new\n['site.txt']\n"
+      },
+      {
+       "id": "csv-l05-predict",
+       "prompt": "The file has 6 lines. This starts to rewrite it, but hits an error after the first line. What does it print?",
+       "code": "try:\n    with open(\"subnets.csv\", \"w\") as f:\n        f.write(\"cidr,name,site\\n\")\n        int(\"oops\")\nexcept ValueError:\n    pass\nwith open(\"subnets.csv\") as f:\n    print(len(f.readlines()))",
+       "options": [
+        "1",
+        "6",
+        "0",
+        "7"
+       ],
+       "answer": 0,
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li><code>\"w\"</code> empties the file when it opens.</li><li><code>int(\"oops\")</code> raises a <code>ValueError</code>. Python leaves the <code>with</code> block, which closes the file, and jumps to <code>except ValueError:</code>.</li><li><code>pass</code> means \"do nothing\". <code>f.readlines()</code> gives a list of the lines.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "predict",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        }
+       ],
+       "pieces": [
+        "Python runs the lines under <code>try:</code>. If one raises an error, it jumps to the <code>except</code> that names that error.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>f.write(text)</code> writes text to the file. It adds no line break of its own.",
+        "<code>print(x)</code> shows x on screen.",
+        "<code>len(x)</code> counts the items in a list or dict, or the characters in text.",
+        "<code>\\n</code> inside quotes is a line break."
+       ]
+      },
+      {
+       "id": "csv-l05-bug",
+       "prompt": "This should take rack1 at lon1 out of subnets.csv and print 5, the number of lines left. Instead it stops with a FileNotFoundError, because subnets.csv is gone. Tap the broken line.",
+       "code": "import csv\nimport os\nwith open(\"subnets.csv\", newline=\"\") as old, open(\"subnets.tmp\", \"w\", newline=\"\") as new:\n    writer = csv.writer(new)\n    for row in csv.reader(old):\n        if row[1:] != [\"rack1\", \"lon1\"]:\n            writer.writerow(row)\nos.replace(\"subnets.csv\", \"subnets.tmp\")\nwith open(\"subnets.csv\") as f:\n    print(len(f.readlines()))",
+       "bug_line": 7,
+       "fixed_line": "os.replace(\"subnets.tmp\", \"subnets.csv\")",
+       "explanation": "The arguments were the wrong way round, so the original was moved over the finished copy. Think \"put this file, in this place\".",
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li><code>os.replace(a, b)</code> moves the file a to the name b. If there was already a file called b, it's replaced. Afterwards there's no file called a.</li><li>Here <code>old</code> is the file being read and <code>new</code> is the temporary copy being written.</li><li><code>row[1:]</code> is a list of the name and the site.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "spot_bug",
+       "names_heading": "What each name should hold once the bug is fixed",
+       "names": [
+        {
+         "name": "old",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "new",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "writer",
+         "what": "a CSV writer: you give it rows and it writes them to its file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a list of 3 pieces of text",
+         "value": "['cidr', 'name', 'site']",
+         "more": "That's the first one. Each time round the loop gives the next."
+        },
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>with open(a) as x, open(b) as y:</code> opens two files at once and closes both.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>open(name, \"w\")</code> opens a file to write a new version of it. If the file exists, that empties it straight away.",
+        "<code>csv.writer(f)</code> writes rows to a file as CSV, with quotes where they're needed.",
+        "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+        "<code>csv.reader(f)</code> gives each line of a CSV file as a list of its fields.",
+        "<code>if test:</code> runs the indented lines only when the test is true. <code>else:</code> runs when it isn't.",
+        "<code>a != b</code> is True when they're different.",
+        "<code>[a, b]</code> is a list: items in order.",
+        "<code>.writerow(x)</code> writes the list x as one row.",
+        "<code>print(x)</code> shows x on screen.",
+        "<code>len(x)</code> counts the items in a list or dict, or the characters in text.",
+        "<code>f.readlines()</code> gives a list of the lines."
+       ]
+      },
+      {
+       "id": "csv-l05-another",
+       "prompt": "Three ways to delete rack1 at lon1. left counts the lines in the file afterwards. Which ones give the same count?",
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "target": "left",
+       "reference": "import csv\nwith open(\"subnets.csv\", newline=\"\") as f:\n    rows = list(csv.reader(f))\nkept = [row for row in rows if row[1:] != [\"rack1\", \"lon1\"]]\nwith open(\"subnets.csv\", \"w\", newline=\"\") as f:\n    csv.writer(f).writerows(kept)\nwith open(\"subnets.csv\") as f:\n    left = len(f.readlines())",
+       "variants": [
+        {
+         "code": "import csv\nimport os\nwith open(\"subnets.csv\", newline=\"\") as old, open(\"subnets.tmp\", \"w\", newline=\"\") as new:\n    writer = csv.writer(new)\n    for row in csv.reader(old):\n        if row[1:] != [\"rack1\", \"lon1\"]:\n            writer.writerow(row)\nos.replace(\"subnets.tmp\", \"subnets.csv\")\nwith open(\"subnets.csv\") as f:\n    left = len(f.readlines())",
+         "same": true,
+         "why": "Same file at the end. It never holds more than one row, and the original is safe until the swap."
+        },
+        {
+         "code": "with open(\"subnets.csv\", \"r+\") as f:\n    lines = f.readlines()\n    f.seek(0)\n    for line in lines:\n        if line.strip() != \"10.10.0.0/23,rack1,lon1\":\n            f.write(line)\nwith open(\"subnets.csv\") as f:\n    left = len(f.readlines())",
+         "same": false,
+         "why": "The kept lines are shorter than the old file, so the end of the old file is still there and the last row shows up twice. f.truncate() after the loop would cut it off, but a crash halfway still leaves a broken file."
+        }
+       ],
+       "when_to_use": "A small file nobody would miss: read it all and write it back. A big file, or one that matters: write a temporary copy and swap it in. In place: only if you have a reason not to use the other two.",
+       "note": "<ul><li><code>\"w\"</code> empties a file. <code>\"r+\"</code> opens it to read <b>and</b> write, and doesn't empty it.</li><li><code>f.seek(0)</code> goes back to the start of the file. What you write then goes over what was there. Anything after that stays.</li><li><code>os.replace(a, b)</code> moves the file a into the place of b.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "another_way",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "rows",
+         "what": "a list of 6 lists",
+         "value": "[['cidr', 'name', 'site'],\n ['10.10.0.0/21', 'fabric', 'lon1'],\n ['10.10.0.0/23', 'rack1', 'lon1'],\n ['10.10.2.0/23', 'rack2', 'lon1'],\n ['10.20.0.0/21', 'fabric', 'fra1'],\n ['10.20.0.0/23', 'rack1', 'fra1']]",
+         "more": ""
+        },
+        {
+         "name": "kept",
+         "what": "a list of 5 lists",
+         "value": "[['cidr', 'name', 'site'],\n ['10.10.0.0/21', 'fabric', 'lon1'],\n ['10.10.2.0/23', 'rack2', 'lon1'],\n ['10.20.0.0/21', 'fabric', 'fra1'],\n ['10.20.0.0/23', 'rack1', 'fra1']]",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a list of 3 pieces of text",
+         "value": "['cidr', 'name', 'site']",
+         "more": "That's the first one. Each time round the loop gives the next."
+        },
+        {
+         "name": "left",
+         "what": "a number",
+         "value": "5",
+         "more": ""
+        },
+        {
+         "name": "old",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "new",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "writer",
+         "what": "a CSV writer: you give it rows and it writes them to its file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "lines",
+         "what": "a list of 6 pieces of text",
+         "value": "['cidr,name,site\\n',\n '10.10.0.0/21,fabric,lon1\\n',\n '10.10.0.0/23,rack1,lon1\\n',\n '10.10.2.0/23,rack2,lon1\\n',\n '10.20.0.0/21,fabric,fra1\\n',\n '10.20.0.0/23,rack1,fra1\\n']",
+         "more": ""
+        },
+        {
+         "name": "line",
+         "what": "text",
+         "value": "'cidr,name,site\\n'",
+         "more": "That's the first one. Each time round the loop gives the next."
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>list(x)</code> collects the items of x into a list.",
+        "<code>csv.reader(f)</code> gives each line of a CSV file as a list of its fields.",
+        "<code>[f(x) for x in items if test]</code> builds a list: f(x) for each item that passes the test.",
+        "<code>a != b</code> is True when they're different.",
+        "<code>x[2:]</code> is everything from position 2 on, and <code>x[:2]</code> is everything before it. Positions count from 0.",
+        "<code>[a, b]</code> is a list: items in order.",
+        "<code>.writerows(x)</code> writes a list of rows.",
+        "<code>csv.writer(f)</code> writes rows to a file as CSV, with quotes where they're needed.",
+        "<code>len(x)</code> counts the items in a list or dict, or the characters in text.",
+        "<code>f.readlines()</code> gives a list of the lines.",
+        "<code>with open(a) as x, open(b) as y:</code> opens two files at once and closes both.",
+        "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+        "<code>if test:</code> runs the indented lines only when the test is true. <code>else:</code> runs when it isn't.",
+        "<code>.writerow(x)</code> writes the list x as one row.",
+        "<code>x.strip()</code> gives the text without spaces and line breaks at the ends."
+       ],
+       "result": "left = 5"
+      },
+      {
+       "id": "csv-l05-code",
+       "prompt": "Finish <code>set_cidr(name, site, cidr)</code>, which changes one row without reading the whole file in. It copies <code>subnets.csv</code> to <code>subnets.tmp</code> a row at a time. When the name <b>and</b> site match, give that row the new cidr. Every other row stays as it is. Once both files are closed, move <code>subnets.tmp</code> into the place of <code>subnets.csv</code>. After the call at the bottom, rack2's line should read <code>10.10.4.0/22,rack2,lon1</code>.",
+       "starter": "import csv\nimport os\n\n\ndef set_cidr(name, site, cidr):\n    with open(\"subnets.csv\", newline=\"\") as old, open(\"subnets.tmp\", \"w\", newline=\"\") as new:\n        writer = csv.writer(new)\n        for row in csv.reader(old):\n            # change the row if it's the one\n            writer.writerow(row)\n    # swap the files\n\n\nset_cidr(\"rack2\", \"lon1\", \"10.10.4.0/22\")\nwith open(\"subnets.csv\") as f:\n    print(f.read())\n",
+       "solution": "import csv\nimport os\n\n\ndef set_cidr(name, site, cidr):\n    with open(\"subnets.csv\", newline=\"\") as old, open(\"subnets.tmp\", \"w\", newline=\"\") as new:\n        writer = csv.writer(new)\n        for row in csv.reader(old):\n            if row[1] == name and row[2] == site:\n                row[0] = cidr\n            writer.writerow(row)\n    os.replace(\"subnets.tmp\", \"subnets.csv\")\n\n\nset_cidr(\"rack2\", \"lon1\", \"10.10.4.0/22\")\nwith open(\"subnets.csv\") as f:\n    print(f.read())\n",
+       "checks": "import csv, os, pathlib\ndef _rows():\n    return list(csv.reader(pathlib.Path(\"subnets.csv\").read_text().splitlines()))\ncheck(\"rack2 at lon1\", _rows()[3], [\"10.10.4.0/22\", \"rack2\", \"lon1\"])\ncheck(\"lines in the file\", len(_rows()), 6)\ncheck(\"files in the folder\", os.listdir(), [\"subnets.csv\"])\nset_cidr(\"rack1\", \"fra1\", \"10.20.8.0/23\")\ncheck(\"the cidrs after another change\", [r[0] for r in _rows()], [\"cidr\", \"10.10.0.0/21\", \"10.10.0.0/23\", \"10.10.4.0/22\", \"10.20.0.0/21\", \"10.20.8.0/23\"])\n",
+       "hints": [
+        "Two gaps to fill. Inside the loop, before writerow: an if that changes row[0]. After the with block: the swap.",
+        "if row[1] == name and row[2] == site: and under it row[0] = cidr",
+        "The last line of the function, level with with: os.replace(\"subnets.tmp\", \"subnets.csv\")"
+       ],
+       "alternatives": [],
+       "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+       "note": "<ul><li>Each row is a list: <code>row[0]</code> is the cidr, <code>row[1]</code> the name, <code>row[2]</code> the site. <code>row[0] = x</code> changes the first field.</li><li><code>os.replace(a, b)</code> moves the file a into the place of b.</li><li>The files are closed once the code is no longer indented under <code>with</code>.</li></ul>",
+       "given": {
+        "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+       },
+       "type": "code",
+       "names_heading": "What each name holds",
+       "names": [
+        {
+         "name": "name",
+         "what": "text",
+         "value": "'rack2'",
+         "more": "That's what the function is given here."
+        },
+        {
+         "name": "site",
+         "what": "text",
+         "value": "'lon1'",
+         "more": "That's what the function is given here."
+        },
+        {
+         "name": "cidr",
+         "what": "text",
+         "value": "'10.10.4.0/22'",
+         "more": "That's what the function is given here."
+        },
+        {
+         "name": "old",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "new",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "writer",
+         "what": "a CSV writer: you give it rows and it writes them to its file",
+         "value": "",
+         "more": ""
+        },
+        {
+         "name": "row",
+         "what": "a list of 3 pieces of text",
+         "value": "['cidr', 'name', 'site']",
+         "more": "That's the first one. Each time round the loop gives the next."
+        },
+        {
+         "name": "f",
+         "what": "an open file",
+         "value": "",
+         "more": ""
+        }
+       ],
+       "pieces": [
+        "<code>import</code> loads extra tools that come with Python or that you've installed.",
+        "<code>def name(inputs):</code> makes a function. Its lines run when the function is called, not before.",
+        "<code>with open(a) as x, open(b) as y:</code> opens two files at once and closes both.",
+        "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+        "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+        "<code>open(\"file.txt\")</code> opens a file for reading.",
+        "<code>open(name, \"w\")</code> opens a file to write a new version of it. If the file exists, that empties it straight away.",
+        "<code>csv.writer(f)</code> writes rows to a file as CSV, with quotes where they're needed.",
+        "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+        "<code>csv.reader(f)</code> gives each line of a CSV file as a list of its fields.",
+        "<code>.writerow(x)</code> writes the list x as one row.",
+        "<code>set_cidr(...)</code> runs the function called set_cidr, defined on this page.",
+        "<code>print(x)</code> shows x on screen.",
+        "<code>f.read()</code> gives the whole file as one piece of text."
+       ]
+      }
+     ]
+    }
+   ],
+   "labs": [
+    {
+     "id": "lab-csv-subnets",
+     "title": "Subnet file: add and delete",
+     "prompt": "<p><code>subnets.csv</code> lists the subnets of a SONiC and Cumulus fabric at two sites. Each row is <code>cidr,name,site</code>. There's <b>no header line</b>, and a name can have a comma in it. Smaller subnets sit inside bigger ones: at lon1, <code>rack1 servers</code> is inside <code>rack1</code>, which is inside <code>fabric</code>.</p>\n<p><code>add(cidr, name, site)</code> puts a new row at the end of the file and returns <code>\"added\"</code>. If a row with that name <b>and</b> site is already there, it returns <code>\"exists\"</code> and changes nothing.</p>\n<p><code>delete(name, site)</code> takes out the row with that name <b>and</b> site. It returns one of three texts:</p>\n<ul><li><code>\"deleted\"</code>: the row is gone, and every other row is still there in the same order.</li>\n<li><code>\"not found\"</code>: no row has that name and site. Change nothing.</li>\n<li><code>\"has children\"</code>: another row's subnet sits inside this one. Change nothing.</li></ul>\n<p>The four calls at the bottom should print <code>added</code>, <code>deleted</code>, <code>has children</code> and <code>not found</code>. When you're done, <code>subnets.csv</code> should be the only file in the folder, so a temporary file has to be swapped into place, not left behind.</p>\n<p><code>inside(cidr, parent)</code> is written for you. <code>inside(\"10.10.0.0/24\", \"10.10.0.0/22\")</code> is True. A network also counts as inside itself, so don't compare the row with itself.</p>\n<p>Useful pieces: <code>csv.reader(f)</code> gives each line as a list, <code>open(name, \"a\", newline=\"\")</code> adds to the end of a file, <code>csv.writer(f).writerows(rows)</code> writes a list of rows, and <code>os.replace(\"subnets.tmp\", \"subnets.csv\")</code> moves a finished copy into place.</p>",
+     "files": {
+      "subnets.csv": "10.10.0.0/20,fabric,lon1\n10.10.0.0/22,rack1,lon1\n10.10.0.0/24,rack1 servers,lon1\n10.10.1.0/24,\"rack1, mgmt\",lon1\n10.10.4.0/22,rack2,lon1\n10.20.0.0/20,fabric,fra1\n10.20.0.0/22,rack1,fra1\n"
+     },
+     "starter": "import csv\nimport ipaddress\nimport os\n\n\ndef inside(cidr, parent):\n    \"\"\"True when the network cidr sits inside the network parent.\"\"\"\n    return ipaddress.ip_network(cidr).subnet_of(ipaddress.ip_network(parent))\n\n\ndef add(cidr, name, site):\n    # your code here\n    return \"\"\n\n\ndef delete(name, site):\n    # your code here\n    return \"\"\n\n\nprint(add(\"10.20.4.0/22\", \"rack2\", \"fra1\"))\nprint(delete(\"rack1, mgmt\", \"lon1\"))\nprint(delete(\"rack1\", \"lon1\"))\nprint(delete(\"rack9\", \"lon1\"))\n",
+     "solution": "import csv\nimport ipaddress\nimport os\n\n\ndef inside(cidr, parent):\n    \"\"\"True when the network cidr sits inside the network parent.\"\"\"\n    return ipaddress.ip_network(cidr).subnet_of(ipaddress.ip_network(parent))\n\n\ndef read_rows():\n    with open(\"subnets.csv\", newline=\"\") as f:\n        return list(csv.reader(f))\n\n\ndef add(cidr, name, site):\n    for row in read_rows():\n        if row[1:] == [name, site]:\n            return \"exists\"\n    with open(\"subnets.csv\", \"a\", newline=\"\") as f:\n        csv.writer(f).writerow([cidr, name, site])\n    return \"added\"\n\n\ndef delete(name, site):\n    rows = read_rows()\n    kept = [row for row in rows if row[1:] != [name, site]]\n    if len(kept) == len(rows):\n        return \"not found\"\n    gone = [row for row in rows if row[1:] == [name, site]][0]\n    for row in kept:\n        if inside(row[0], gone[0]):\n            return \"has children\"\n    with open(\"subnets.tmp\", \"w\", newline=\"\") as f:\n        csv.writer(f).writerows(kept)\n    os.replace(\"subnets.tmp\", \"subnets.csv\")\n    return \"deleted\"\n\n\nprint(add(\"10.20.4.0/22\", \"rack2\", \"fra1\"))\nprint(delete(\"rack1, mgmt\", \"lon1\"))\nprint(delete(\"rack1\", \"lon1\"))\nprint(delete(\"rack9\", \"lon1\"))\n",
+     "checks": "import csv, os, pathlib\ndef _rows():\n    return list(csv.reader(pathlib.Path(\"subnets.csv\").read_text().splitlines()))\ncheck(\"names after the four calls\", [r[1] + \" \" + r[2] for r in _rows()], [\"fabric lon1\", \"rack1 lon1\", \"rack1 servers lon1\", \"rack2 lon1\", \"fabric fra1\", \"rack1 fra1\", \"rack2 fra1\"])\ncheck(\"add one that exists\", add(\"10.99.0.0/22\", \"rack2\", \"lon1\"), \"exists\")\ncheck(\"add a name with a comma\", add(\"10.20.4.0/24\", \"rack2, mgmt\", \"fra1\"), \"added\")\ncheck(\"how it reads back\", _rows()[-1], [\"10.20.4.0/24\", \"rack2, mgmt\", \"fra1\"])\ncheck(\"delete a parent\", delete(\"rack2\", \"fra1\"), \"has children\")\ncheck(\"delete its child\", delete(\"rack2, mgmt\", \"fra1\"), \"deleted\")\ncheck(\"then the parent\", delete(\"rack2\", \"fra1\"), \"deleted\")\ncheck(\"the other site is untouched\", [\"10.10.4.0/22\", \"rack2\", \"lon1\"] in _rows(), True)\ncheck(\"a name at the wrong site\", delete(\"rack1 servers\", \"fra1\"), \"not found\")\ncheck(\"rows left\", len(_rows()), 6)\ncheck(\"files in the folder\", sorted(os.listdir()), [\"subnets.csv\"])\n",
+     "hints": [
+      "Both functions start by reading the file, so give that its own small function that returns <code>list(csv.reader(f))</code>. <code>row[1:] == [name, site]</code> tells you if a row is the one.",
+      "In <code>delete</code>, build <code>kept</code>, the rows that don't match. If it's as long as the full list, nothing matched. Then see whether any kept row is <code>inside</code> the row you're deleting. Do all of this before you open anything for writing.",
+      "To finish <code>delete</code>: write <code>kept</code> to <code>subnets.tmp</code> with <code>csv.writer(f).writerows(kept)</code>, then, outside the <code>with</code>, call <code>os.replace(\"subnets.tmp\", \"subnets.csv\")</code>."
+     ],
+     "names_heading": "What each name holds",
+     "names": [
+      {
+       "name": "cidr",
+       "what": "text",
+       "value": "'10.20.4.0/22'",
+       "more": "That's what the function is given here."
+      },
+      {
+       "name": "parent",
+       "what": "text",
+       "value": "'10.10.1.0/24'",
+       "more": "That's what the function is given here. You'll see this once your code works."
+      },
+      {
+       "name": "name",
+       "what": "text (inside add)",
+       "value": "'rack2'",
+       "more": "That's what the function is given here."
+      },
+      {
+       "name": "name",
+       "what": "text (inside delete)",
+       "value": "'rack1, mgmt'",
+       "more": "That's what the function is given here."
+      },
+      {
+       "name": "site",
+       "what": "text (inside add)",
+       "value": "'fra1'",
+       "more": "That's what the function is given here."
+      },
+      {
+       "name": "site",
+       "what": "text (inside delete)",
+       "value": "'lon1'",
+       "more": "That's what the function is given here."
+      }
+     ],
+     "pieces": [
+      "<code>import</code> loads extra tools that come with Python or that you've installed.",
+      "<code>def name(inputs):</code> makes a function. Its lines run when the function is called, not before.",
+      "<code>a.subnet_of(b)</code> is True when network a sits inside network b.",
+      "<code>ipaddress.ip_network(text)</code> turns text like <code>\"10.1.0.0/24\"</code> into a network."
+     ]
+    }
+   ],
+   "quiz": [
+    {
+     "id": "csv-quiz-reader",
+     "prompt": "What does this print?",
+     "code": "import csv\nlines = ['leaf2,Cumulus,\"rack 4, rear\"']\nfor row in csv.reader(lines):\n    print(row[-1])",
+     "options": [
+      "rack 4, rear",
+      "rear",
+      "\"rack 4, rear\"",
+      "rear\""
+     ],
+     "answer": 0,
+     "setup": "",
+     "note": "<ul><li><code>csv.reader</code> gives each line as a list of fields. A field in quotes stays in one piece, and the quotes are taken off.</li><li><code>[-1]</code> is the last item in a list.</li></ul>",
+     "given": {},
+     "type": "predict",
+     "names_heading": "What each name holds",
+     "names": [
+      {
+       "name": "lines",
+       "what": "a list of 1 piece of text",
+       "value": "['leaf2,Cumulus,\"rack 4, rear\"']",
+       "more": ""
+      },
+      {
+       "name": "row",
+       "what": "a list of the fields in one line, each one text",
+       "value": "",
+       "more": ""
+      }
+     ],
+     "pieces": [
+      "<code>import</code> loads extra tools that come with Python or that you've installed.",
+      "<code>[a, b]</code> is a list: items in order.",
+      "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+      "<code>print(x)</code> shows x on screen."
+     ]
+    },
+    {
+     "id": "csv-quiz-append",
+     "prompt": "Fill the blanks so it adds spine2 to the end of the file, then prints the number of devices: 4. The header line isn't a device.",
+     "code": "import csv\nwith open(\"devices.csv\", {0}, newline=\"\") as f:\n    csv.writer(f).writerow([\"spine2\", \"SONiC\", \"rack 9\"])\nwith open(\"devices.csv\", newline=\"\") as f:\n    print(len(list(csv.{1}(f))))",
+     "tokens": [
+      "\"a\"",
+      "\"w\"",
+      "DictReader",
+      "reader"
+     ],
+     "answer": [
+      "\"a\"",
+      "DictReader"
+     ],
+     "setup": "import pathlib\npathlib.Path('devices.csv').write_text('host,os,location\\nleaf1,SONiC,rack 4\\nleaf2,Cumulus,\"rack 4, rear\"\\nspine1,SONiC,rack 9\\n')\n",
+     "note": "<ul><li><code>open(name, \"a\")</code> adds to the end of a file. <code>open(name, \"w\")</code> empties it first.</li><li><code>csv.DictReader</code> uses the header line for its keys, so that line isn't one of its rows. <code>csv.reader</code> gives every line.</li></ul>",
+     "given": {
+      "devices.csv": "host,os,location\nleaf1,SONiC,rack 4\nleaf2,Cumulus,\"rack 4, rear\"\nspine1,SONiC,rack 9\n"
+     },
+     "type": "tap_fill",
+     "names_heading": "What each name holds once the blanks are right",
+     "names": [
+      {
+       "name": "f",
+       "what": "an open file",
+       "value": "",
+       "more": ""
+      }
+     ],
+     "pieces": [
+      "<code>import</code> loads extra tools that come with Python or that you've installed.",
+      "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+      "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+      "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+      "<code>.writerow(x)</code> writes the list x as one row.",
+      "<code>csv.writer(f)</code> writes rows to a file as CSV, with quotes where they're needed.",
+      "<code>[a, b]</code> is a list: items in order.",
+      "<code>print(x)</code> shows x on screen.",
+      "<code>len(x)</code> counts the items in a list or dict, or the characters in text.",
+      "<code>list(x)</code> collects the items of x into a list."
+     ]
+    },
+    {
+     "id": "csv-quiz-order",
+     "prompt": "This should print each name in the file, then how many there are: 5. The names come out, but it ends with 0. Tap the broken line.",
+     "code": "import csv\nwith open(\"subnets.csv\", newline=\"\") as f:\n    rows = csv.DictReader(f)\n    for row in rows:\n        print(row[\"name\"])\n    print(len(list(rows)))",
+     "bug_line": 2,
+     "fixed_line": "    rows = list(csv.DictReader(f))",
+     "explanation": "The loop used up the reader, so there was nothing left to count. Put the rows in a list when you need them more than once.",
+     "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+     "note": "<ul><li>An open file remembers how far you've read. At the end, there's nothing left to give.</li><li><code>csv.DictReader(f)</code> hands out rows from the file one at a time. <code>list(x)</code> collects everything x hands out.</li><li>You can go over a list as many times as you like.</li></ul>",
+     "given": {
+      "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+     },
+     "type": "spot_bug",
+     "names_heading": "What each name should hold once the bug is fixed",
+     "names": [
+      {
+       "name": "f",
+       "what": "an open file",
+       "value": "",
+       "more": ""
+      },
+      {
+       "name": "rows",
+       "what": "the rows of the file, each one a dict",
+       "value": "",
+       "more": ""
+      },
+      {
+       "name": "row",
+       "what": "a dict with 3 keys",
+       "value": "{'cidr': '10.10.0.0/21', 'name': 'fabric', 'site': 'lon1'}",
+       "more": "That's the first one. Each time round the loop gives the next."
+      }
+     ],
+     "pieces": [
+      "<code>import</code> loads extra tools that come with Python or that you've installed.",
+      "<code>with ... as x:</code> opens something as x and closes it for you after the indented lines.",
+      "<code>newline=\"\"</code> leaves line breaks to the csv module. Use it whenever you open a CSV file.",
+      "<code>name=value</code> inside a function's brackets sets one of its options by name.",
+      "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+      "<code>print(x)</code> shows x on screen.",
+      "<code>d[key]</code> is the value stored under that key in a dict. <code>d[key] = x</code> stores one.",
+      "<code>len(x)</code> counts the items in a list or dict, or the characters in text."
+     ]
+    },
+    {
+     "id": "csv-quiz-match",
+     "prompt": "This should drop only rack2 at lon1 and print 2, the number of rows kept. It prints 0. Tap the broken line.",
+     "code": "rows = [[\"10.10.0.0/23\", \"rack1\", \"lon1\"], [\"10.10.2.0/23\", \"rack2\", \"lon1\"], [\"10.20.2.0/23\", \"rack2\", \"fra1\"]]\nkept = []\nfor row in rows:\n    if row[1] != \"rack2\" and row[2] != \"lon1\":\n        kept.append(row)\nprint(len(kept))",
+     "bug_line": 3,
+     "fixed_line": "    if row[1:] != [\"rack2\", \"lon1\"]:",
+     "explanation": "With and, a row had to differ in both fields to be kept. Compare the two fields together instead.",
+     "setup": "",
+     "note": "<ul><li><code>a and b</code> is true only when both are. <code>a != b</code> is True when they're different.</li><li><code>row[1]</code> is the name, <code>row[2]</code> is the site, and <code>row[1:]</code> is a list of both.</li></ul>",
+     "given": {},
+     "type": "spot_bug",
+     "names_heading": "What each name should hold once the bug is fixed",
+     "names": [
+      {
+       "name": "rows",
+       "what": "a list of 3 lists, written out in the code",
+       "value": "",
+       "more": ""
+      },
+      {
+       "name": "kept",
+       "what": "an empty list, with nothing in it",
+       "value": "[]",
+       "more": "That's how it starts. The code changes it later."
+      },
+      {
+       "name": "row",
+       "what": "a list of 3 pieces of text",
+       "value": "['10.10.0.0/23', 'rack1', 'lon1']",
+       "more": "That's the first one. Each time round the loop gives the next."
+      }
+     ],
+     "pieces": [
+      "<code>[a, b]</code> is a list: items in order.",
+      "<code>[]</code> is an empty list.",
+      "<code>for x in items:</code> runs the indented lines once for each item, with that item in x.",
+      "<code>if test:</code> runs the indented lines only when the test is true. <code>else:</code> runs when it isn't.",
+      "<code>x.append(y)</code> adds y to the end of the list x.",
+      "<code>print(x)</code> shows x on screen.",
+      "<code>len(x)</code> counts the items in a list or dict, or the characters in text."
+     ]
+    },
+    {
+     "id": "csv-quiz-code",
+     "prompt": "Write <code>delete_site(site)</code>. It takes every row for that site out of <code>subnets.csv</code>, keeps the other lines in order (the header too) and returns how many rows it took out. Write the kept rows to <code>subnets.tmp</code> first, then move that file into the place of <code>subnets.csv</code>. <code>delete_site(\"lon1\")</code> should return <code>3</code>.",
+     "starter": "import csv\nimport os\n\n\ndef delete_site(site):\n    # your code here\n    return 0\n\n\nprint(delete_site(\"lon1\"))\n",
+     "solution": "import csv\nimport os\n\n\ndef delete_site(site):\n    with open(\"subnets.csv\", newline=\"\") as f:\n        rows = list(csv.reader(f))\n    kept = [row for row in rows if row[2] != site]\n    with open(\"subnets.tmp\", \"w\", newline=\"\") as f:\n        csv.writer(f).writerows(kept)\n    os.replace(\"subnets.tmp\", \"subnets.csv\")\n    return len(rows) - len(kept)\n\n\nprint(delete_site(\"lon1\"))\n",
+     "checks": "import csv, os, pathlib\ndef _rows():\n    return list(csv.reader(pathlib.Path(\"subnets.csv\").read_text().splitlines()))\ncheck(\"rows left\", _rows(), [[\"cidr\", \"name\", \"site\"], [\"10.20.0.0/21\", \"fabric\", \"fra1\"], [\"10.20.0.0/23\", \"rack1\", \"fra1\"]])\ncheck(\"files in the folder\", os.listdir(), [\"subnets.csv\"])\ncheck(\"a site that isn't there\", delete_site(\"ams1\"), 0)\ncheck(\"the other site\", delete_site(\"fra1\"), 2)\ncheck(\"only the header left\", _rows(), [[\"cidr\", \"name\", \"site\"]])\n",
+     "hints": [
+      "Read all the rows into a list, then build a second list of the ones to keep.",
+      "kept = [row for row in rows if row[2] != site]",
+      "Write kept to subnets.tmp, then os.replace(\"subnets.tmp\", \"subnets.csv\"). Return len(rows) - len(kept)."
+     ],
+     "alternatives": [
+      "import csv\nimport os\n\n\ndef delete_site(site):\n    gone = 0\n    with open(\"subnets.csv\", newline=\"\") as old, open(\"subnets.tmp\", \"w\", newline=\"\") as new:\n        writer = csv.writer(new)\n        for row in csv.reader(old):\n            if row[2] == site:\n                gone += 1\n            else:\n                writer.writerow(row)\n    os.replace(\"subnets.tmp\", \"subnets.csv\")\n    return gone\n\n\nprint(delete_site(\"lon1\"))\n"
+     ],
+     "setup": "import pathlib\npathlib.Path('subnets.csv').write_text('cidr,name,site\\n10.10.0.0/21,fabric,lon1\\n10.10.0.0/23,rack1,lon1\\n10.10.2.0/23,rack2,lon1\\n10.20.0.0/21,fabric,fra1\\n10.20.0.0/23,rack1,fra1\\n')\n",
+     "note": "<ul><li><code>csv.reader(f)</code> gives each line as a list, the header line included. <code>row[2]</code> is the site.</li><li><code>open(name, \"w\", newline=\"\")</code> starts a new file. <code>csv.writer(f).writerows(rows)</code> writes a list of rows.</li><li><code>os.replace(a, b)</code> moves the file a into the place of b.</li></ul>",
+     "given": {
+      "subnets.csv": "cidr,name,site\n10.10.0.0/21,fabric,lon1\n10.10.0.0/23,rack1,lon1\n10.10.2.0/23,rack2,lon1\n10.20.0.0/21,fabric,fra1\n10.20.0.0/23,rack1,fra1\n"
+     },
+     "type": "code",
+     "names_heading": "What each name holds",
+     "names": [
+      {
+       "name": "site",
+       "what": "text",
+       "value": "'lon1'",
+       "more": "That's what the function is given here."
+      }
+     ],
+     "pieces": [
+      "<code>import</code> loads extra tools that come with Python or that you've installed.",
+      "<code>def name(inputs):</code> makes a function. Its lines run when the function is called, not before.",
+      "<code>return x</code> ends the function and hands x back to whoever called it.",
+      "<code>print(x)</code> shows x on screen.",
+      "<code>delete_site(...)</code> runs the function called delete_site, defined on this page."
+     ]
+    }
+   ]
+  },
+  {
    "id": "core",
    "title": "Core",
    "host": "core-01",
