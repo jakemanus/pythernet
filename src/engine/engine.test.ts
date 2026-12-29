@@ -67,6 +67,13 @@ describe('progress: XP', () => {
 })
 
 describe('progress: lessons and units', () => {
+  it('a unit you have started stays open when the course gains a unit below it', () => {
+    const grown = { units: [course.units[0], { id: 'shell', lessons: [{ id: 'sh-l01' }] }, { id: 'distribution', lessons: [{ id: 'dist-l01' }, { id: 'dist-l02' }] }] }
+    const p = progress(grown, [completed('acc-l01'), completed('acc-l02'), completed('dist-l01')])
+    expect(p.units).toEqual({ access: 'done', shell: 'current', distribution: 'current' })
+    expect(p.nextLesson).toEqual({ unitId: 'shell', lessonId: 'sh-l01' })
+  })
+
   it('a new learner has Access open and every other unit locked', () => {
     const p = progress(course, [])
     expect(p.units).toEqual({ access: 'current', distribution: 'locked', core: 'locked' })

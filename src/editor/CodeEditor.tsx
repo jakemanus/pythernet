@@ -5,10 +5,11 @@ import { EditorState } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { useEffect, useRef } from 'react'
+import type { Lang } from '../course/course'
 import './CodeEditor.css'
-import { KEYS, editorExtensions, runKey } from './keys'
+import { KEYS, SHELL_KEYS, editorExtensions, runKey } from './keys'
 
-type Props = { initial: string; onChange: (code: string) => void; onRun: () => void; label: string }
+type Props = { initial: string; onChange: (code: string) => void; onRun: () => void; label: string; lang?: Lang }
 
 const highlight = HighlightStyle.define([
   { tag: [t.keyword, t.controlKeyword, t.definitionKeyword, t.operatorKeyword], color: '#7cc4ff' },
@@ -18,7 +19,7 @@ const highlight = HighlightStyle.define([
   { tag: [t.function(t.variableName), t.function(t.propertyName)], color: '#e8eef6', fontWeight: '600' },
 ])
 
-export function CodeEditor({ initial, onChange, onRun, label }: Props) {
+export function CodeEditor({ initial, onChange, onRun, label, lang = 'python' }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const latest = useRef({ onChange, onRun })
@@ -33,7 +34,7 @@ export function CodeEditor({ initial, onChange, onRun, label }: Props) {
         doc: initial,
         extensions: [
           keymap.of([{ key: 'Mod-Enter', run: () => (latest.current.onRun(), true) }]),
-          ...editorExtensions(),
+          ...editorExtensions(lang),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({
@@ -60,7 +61,7 @@ export function CodeEditor({ initial, onChange, onRun, label }: Props) {
     <div className="code-editor">
       <div ref={host} className="code-editor__host" />
       <div className="keybar" role="toolbar" aria-label="Symbols">
-        {KEYS.map((k) => (
+        {(lang === 'shell' ? SHELL_KEYS : KEYS).map((k) => (
           <button
             key={k}
             type="button"

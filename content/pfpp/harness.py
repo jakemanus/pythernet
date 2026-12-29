@@ -13,7 +13,6 @@ import types
 LEARNER_FILE = "<your code>"
 
 
-
 def _calls(node):
     return isinstance(node, ast.Call)
 
@@ -104,11 +103,52 @@ def fresh_simulators():
         exec(compiled, module.__dict__)
 
 
-def run(code, checks, setup=""):
-    """Execute setup, then code, then checks. Never raises.
+_SHELL = types.ModuleType("shell")  # content/pfpp/shell.py, the practice Linux shell
+
+
+def use_shell(source):
+    """Load the practice shell, which runs steps written in shell commands instead of Python."""
+    exec(compile(source, "<shell>", "exec"), _SHELL.__dict__)
+
+
+def run_shell(code, namespace):
+    """(what's on screen, exit code) of shell commands in the current folder. Setup can name ports in PORTS and LISTENING."""
+    shell = _SHELL.Shell(open_ports=namespace.get("PORTS", ()), listening=namespace.get("LISTENING", ()))
+    return shell.run(code), shell.status
+
+
+def _run_shell_step(code, checks, setup):
+    """Like run, for commands. Checks see out (what they printed), status (the exit code) and again(), which runs
+    them once more after a check has changed the files, so an answer has to work rather than print the expected text."""
+    results, error, text = [], None, ""
+
+    def plain(value):
+        return repr(value) if not isinstance(value, str) else "\n" + value + "\n" if "\n" in value else value or "(nothing)"
+
+    def check(name, got, expected):
+        results.append({"name": name, "passed": got == expected, "got": plain(got), "expected": plain(expected)})
+
+    namespace = {"__name__": "__learner__", "check": check, "again": lambda: run_shell(code, namespace)[0].rstrip("\n")}
+    try:
+        exec(compile(setup, "<setup>", "exec"), namespace)
+        text, status = run_shell(code, namespace)
+        namespace.update(out=text.rstrip("\n"), status=status)
+        exec(compile(checks, "<checks>", "exec"), namespace)
+    except _SHELL.ShellError as exc:
+        error = {"type": "Shell error", "message": str(exc), "line": exc.line, "traceback": str(exc)}
+        results = []
+    except Exception as exc:
+        error = _describe_error(exc, {"<setup>": setup, "<checks>": checks})
+    return {"ok": error is None and all(r["passed"] for r in results), "stdout": text, "error": error, "checks": results}
+
+
+def run(code, checks, setup="", lang="python"):
+    """Execute setup, then code, then checks. Never raises. With lang="shell" the code is Linux commands.
 
     Returns {"ok", "stdout", "error", "checks": [{"name", "passed", "got", "expected"}]}.
     """
+    if lang == "shell":
+        return _run_shell_step(code, checks, setup)
     results = []
     fresh_simulators()
 

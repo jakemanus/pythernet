@@ -11,6 +11,7 @@ from course.netmiko_unit import NETMIKO
 from course.recall import DRILLS
 from course.rewrites import REWRITES
 from course.regex import REGEX
+from course.shell import SHELL
 from pfpp.schema import Course
 
 COURSE = Course(
@@ -19,6 +20,7 @@ COURSE = Course(
         ACCESS,
         DISTRIBUTION,
         CSVFILES,
+        SHELL,
         CORE,
         AUTOMATION,
         REGEX,

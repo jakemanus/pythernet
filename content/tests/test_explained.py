@@ -2,6 +2,7 @@
 from pfpp.holds import question_names
 from pfpp.pieces import pieces
 from pfpp.schema import Code, Predict, SpotBug, TapFill
+from pfpp.shellwords import shell_pieces
 
 
 def rows(step):
@@ -71,3 +72,16 @@ def test_file_modes_say_what_happens_to_what_is_already_there():
     assert "empties" in said('f = open("a.csv", "w")')
     assert "adds to the end" in said('f = open("a.csv", "a")')
     assert "empties" not in said('f = open("a.csv")')
+
+
+def test_shell_commands_options_and_symbols_are_explained_or_reported():
+    said, unknown = shell_pieces(["grep -vE 'a|b' f.txt | wc -l"])
+    text = " ".join(said)
+    assert unknown == [] and all(x in text for x in ("grep -v", "grep -E", "means or", "a pipe", "wc -l"))
+    assert not any("grep -v" in p for p in shell_pieces(["grep -v a f.txt"], note="<code>grep -v</code> flips it.")[0])
+    assert shell_pieces(["grep -z x f.txt", "sed p f.txt"])[1] == ["grep -z", "sed"]
+
+
+def test_shell_variables_say_what_they_hold():
+    step = Predict(id="x-9", prompt="p", note="n", code='for h in leaf1 leaf2; do\n  echo "up $h"\ndone', options=["up leaf1\nup leaf2", "x"], answer=0, lang="shell")
+    assert rows(step)["h"]["value"] == "leaf1" and "first" in rows(step)["h"]["more"]

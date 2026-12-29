@@ -128,8 +128,8 @@ export function Reorder({ step, locked, onCheck, runner }: StepProps<ReorderStep
     try {
       const setup = step.setup ?? ''
       const [mine, ref] = await Promise.all([
-        runner.run({ code: built.map((i) => step.lines[i]).join('\n'), checks: '', setup }),
-        runner.run({ code: step.lines.join('\n'), checks: '', setup }),
+        runner.run({ code: built.map((i) => step.lines[i]).join('\n'), checks: '', setup, lang: step.lang }),
+        runner.run({ code: step.lines.join('\n'), checks: '', setup, lang: step.lang }),
       ])
       onCheck(mine.ok && !mine.error && mine.stdout === ref.stdout)
     } catch (e) {
@@ -220,7 +220,9 @@ export function AnotherWay({ step, locked, onCheck }: StepProps<AnotherWayStep>)
       </figure>
       <CodeGuide step={step} />
       <p className="variants__rule">
-        Pick Same if {step.target} ends up equal to that. Text never equals a number. Pick Different for anything else, including code that crashes.
+        {step.lang === 'shell'
+          ? 'Pick Same if it prints exactly the same. Pick Different for anything else, including printing nothing.'
+          : `Pick Same if ${step.target} ends up equal to that. Text never equals a number. Pick Different for anything else, including code that crashes.`}
       </p>
       <ul className="variants">
         {step.variants.map((v, i) => (

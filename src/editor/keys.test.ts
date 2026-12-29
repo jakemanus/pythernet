@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { EditorSelection, EditorState, type Transaction } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
-import { KEYS, editorExtensions, runKey } from './keys'
+import { KEYS, SHELL_KEYS, editorExtensions, runKey } from './keys'
 
 function at(doc: string, cursor = doc.length) {
   let state = EditorState.create({ doc, selection: EditorSelection.cursor(cursor), extensions: editorExtensions() })
@@ -15,6 +15,11 @@ function at(doc: string, cursor = doc.length) {
 describe('key bar', () => {
   it('has the keys the spec asks for', () => {
     expect(KEYS).toEqual(['Tab', ':', '(', ')', '[', ']', '{', '}', '"', '.', '_', '=', '\\', '+', '#', 'Undo'])
+  })
+
+  it('has the keys shell commands need, and all of them type', () => {
+    expect(SHELL_KEYS).toEqual(expect.arrayContaining(['|', "'", '$', '{', '>', '&', '-', 'Undo']))
+    expect(at('ports.txt ')('|').text).toBe('ports.txt |')
   })
 
   it('inserts plain characters at the cursor', () => {

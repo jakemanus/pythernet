@@ -1,5 +1,6 @@
 """The check harness runs learner code and its checks. The same file runs in Pyodide in the app."""
 from pfpp.harness import run
+from pfpp.schema import _in_dir_with
 
 
 def test_passing_code_passes_every_check():
@@ -96,3 +97,18 @@ def test_a_failed_style_check_says_what_is_missing_or_where_it_is():
         ("none in your code", "a list comprehension"),
         ("a for loop on line 2", "none"),
     ]
+
+
+def test_a_shell_step_checks_what_was_printed_the_exit_code_and_a_second_run():
+    setup = 'import pathlib\npathlib.Path("a.txt").write_text("x\\n")\n'
+    checks = 'check("lines", out, "1")\ncheck("exit code", status, 0)\npathlib.Path("a.txt").write_text("x\\nx\\n")\ncheck("again", again(), "2")\n'
+    with _in_dir_with({}):
+        assert run("grep -c x a.txt", checks, setup, "shell")["ok"]
+    with _in_dir_with({}):
+        cheat = run("echo 1", checks, setup, "shell")
+    assert [c["passed"] for c in cheat["checks"]] == [True, True, False]
+
+
+def test_a_shell_mistake_is_reported_with_its_line():
+    r = run('echo ok\necho "open', "", "", "shell")
+    assert not r["ok"] and r["error"]["line"] == 2 and "never closed" in r["error"]["message"]

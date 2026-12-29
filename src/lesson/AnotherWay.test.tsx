@@ -43,6 +43,12 @@ describe('another way', () => {
     expect(events[0]).toMatchObject({ stepId: 'a1', kind: 'tap', correct: true })
   })
 
+  it('asks about what is printed when the code is shell commands', () => {
+    play([{ ...another, lang: 'shell', target: 'output', reference: 'grep -c up ports.txt', result: '2' }, code])
+    expect(screen.getByText(/pick same if it prints exactly the same/i)).toBeInTheDocument()
+    expect(screen.queryByText(/text never equals a number/i)).not.toBeInTheDocument()
+  })
+
   it('a wrong call explains each variant and comes back later', async () => {
     const events = play([another, code])
     await userEvent.click(within(variant('msg = device + " uses AS" + str(asn)')).getByRole('button', { name: /same/i }))
