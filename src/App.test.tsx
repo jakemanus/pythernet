@@ -44,6 +44,22 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: /start: print and variables/i })).toBeInTheDocument()
   })
 
+  it('following the study plan points the big button at its first lesson, and leaving puts it back', async () => {
+    const store = new MemoryStore()
+    const withPlan: Course = {
+      ...course,
+      units: [...course.units, { id: 'reading', title: 'Reading a script', host: 'repo-01', labs: [], lessons: [{ id: 'read-l01', title: 'The big picture first', minutes: 8, steps: [] }] }],
+      plan: { title: 'Scripts and shell', about: 'Read a script.', units: ['reading'] },
+    }
+    render(<App load={async () => withPlan} openStore={async () => store} makeRunner={fakeRunner} />)
+    await userEvent.click(await screen.findByRole('button', { name: /follow this plan/i }))
+    expect(await screen.findByRole('button', { name: /start: the big picture first/i })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: /study plan/i })).toHaveTextContent(/part 1 of 1.*up next: the big picture first/i)
+    expect((await store.all()).map((e) => e.type)).toEqual(['plan_set'])
+    await userEvent.click(screen.getByRole('button', { name: /back to the course order/i }))
+    expect(await screen.findByRole('button', { name: /start: print and variables/i })).toBeInTheDocument()
+  })
+
   it('says what went wrong when the course cannot load', async () => {
     render(<App load={async () => { throw new Error('course.json: 404') }} openStore={async () => new MemoryStore()} makeRunner={fakeRunner} />)
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't load the lessons/i)

@@ -2,7 +2,7 @@
 // No UI, no storage, no clock reads. This is the main test seam (see CLAUDE.md).
 import { RANKS, XP } from './config.ts'
 
-export type CourseOutline = { units: { id: string; lessons: { id: string }[]; labs?: { id: string }[] }[] }
+export type CourseOutline = { units: { id: string; lessons: { id: string }[]; labs?: { id: string }[] }[]; plan?: { units: string[] } }
 
 type Base = { id: string; at: string } // id is unique per event (dedup across devices); at is ISO time
 export type StepAnswered = Base & {
@@ -25,9 +25,11 @@ export type UnitTestedOut = Base & { type: 'unit_tested_out'; unitId: string }
 /** Saved a lesson the learner wrote. The whole draft each time; the last save wins. The engine never looks inside (see src/author/drafts.ts). */
 export type LessonSaved = Base & { type: 'lesson_saved'; lessonId: string; lesson: unknown }
 export type LessonDeleted = Base & { type: 'lesson_deleted'; lessonId: string }
+/** Started following the study plan, or went back to the course order. The last choice wins. */
+export type PlanSet = Base & { type: 'plan_set'; following: boolean }
 export type ProgressEvent =
   | StepAnswered | LessonCompleted | GoalSet | LabCompleted | ReviewAnswered | ReviewSessionCompleted | UnitTestedOut | IncidentCompleted
-  | StreakModeSet | LessonSaved | LessonDeleted
+  | StreakModeSet | PlanSet | LessonSaved | LessonDeleted
 
 export type UnitStatus = 'locked' | 'current' | 'done'
 
@@ -42,6 +44,8 @@ export type Progress = {
   needsReview: Set<string>
   labsDone: Set<string>
   rank: Rank
+  /** The study plan, part by part, with labs counted as lessons. Null when the course has none. */
+  plan: { following: boolean; parts: { unitId: string; done: number; total: number }[] } | null
 }
 
 /** `next` is what the next rank asks for; its unit is '' once that unit is finished. */
@@ -88,6 +92,7 @@ export function progress(course: CourseOutline, events: ProgressEvent[]): Progre
   const needsReview = new Set<string>()
   const labsDone = new Set<string>()
   const testedOut = new Set<string>()
+  let following = false
   let xp = 0
 
   for (const { event: e, xp: earned } of ledger(events)) {
@@ -95,6 +100,7 @@ export function progress(course: CourseOutline, events: ProgressEvent[]): Progre
     if (e.type === 'step_answered' && e.help === 'answer') needsReview.add(e.stepId)
     if (e.type === 'lesson_completed') finished.add(e.lessonId)
     if (e.type === 'lab_completed') labsDone.add(e.labId)
+    if (e.type === 'plan_set') following = e.following
     if (e.type === 'unit_tested_out') testedOut.add(e.unitId)
   }
   for (const unit of course.units) if (testedOut.has(unit.id)) for (const l of unit.lessons) finished.add(l.id)
@@ -106,13 +112,14 @@ export function progress(course: CourseOutline, events: ProgressEvent[]): Progre
   let nextLesson: Progress['nextLesson'] = null
   let nextLab: Progress['nextLab'] = null
   let previousDone = true
+  const planned = following ? (course.plan?.units ?? []) : []
   for (const unit of course.units) {
     const labs = unit.labs ?? []
     const empty = unit.lessons.length === 0 && labs.length === 0
     const done = !empty && unit.lessons.every((l) => completedLessons.has(l.id)) && labs.every((l) => labsDone.has(l.id))
     // A unit you've started stays open, even when the course later gains a unit below it.
     const begun = unit.lessons.some((l) => completedLessons.has(l.id)) || labs.some((l) => labsDone.has(l.id))
-    const status: UnitStatus = done ? 'done' : (previousDone && !empty) || begun ? 'current' : 'locked'
+    const status: UnitStatus = done ? 'done' : (previousDone && !empty) || begun || planned.includes(unit.id) ? 'current' : 'locked'
     units[unit.id] = status
     if (status === 'current') {
       const lesson = unit.lessons.find((l) => !completedLessons.has(l.id))
@@ -124,7 +131,27 @@ export function progress(course: CourseOutline, events: ProgressEvent[]): Progre
   }
   if (nextLesson) nextLab = null
 
-  return { xp, completedLessons, units, nextLesson, nextLab, needsReview, labsDone, rank: rankFor(ranksIn(course.units), xp, units, labsDone.size) }
+  // Following the plan: its first unfinished unit comes next, lab included, before anything else in the course.
+  const parts = (course.plan?.units ?? []).flatMap((id) => course.units.filter((u) => u.id === id))
+  const part = following ? parts.find((u) => units[u.id] !== 'done') : undefined
+  if (part) {
+    const lesson = part.lessons.find((l) => !completedLessons.has(l.id))
+    const lab = (part.labs ?? []).find((l) => !labsDone.has(l.id))
+    nextLesson = lesson ? { unitId: part.id, lessonId: lesson.id } : null
+    nextLab = !lesson && lab ? { unitId: part.id, labId: lab.id } : null
+  }
+  const plan = course.plan
+    ? {
+        following,
+        parts: parts.map((u) => ({
+          unitId: u.id,
+          done: u.lessons.filter((l) => completedLessons.has(l.id)).length + (u.labs ?? []).filter((l) => labsDone.has(l.id)).length,
+          total: u.lessons.length + (u.labs ?? []).length,
+        })),
+      }
+    : null
+
+  return { xp, completedLessons, units, nextLesson, nextLab, needsReview, labsDone, rank: rankFor(ranksIn(course.units), xp, units, labsDone.size), plan }
 }
 
 /** The ranks a course offers: up to the first one whose unit it doesn't have yet. */
