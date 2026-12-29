@@ -69,6 +69,7 @@
 .option { white-space: pre-wrap; } /* show output as printed: line breaks and inner spaces */
 .token { min-width: 56px; text-align: center; font-weight: 600; }
 .token:disabled { opacity: 0.25; cursor: default; }
+.option--words { font-family: inherit; font-weight: 400; font-size: 16px; line-height: 1.4; }
 .option.is-picked, .codeline.is-picked { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .option.is-right { border-color: var(--signal); color: var(--signal); }
 .option:disabled, .line:disabled, .codeline:disabled { cursor: default; }

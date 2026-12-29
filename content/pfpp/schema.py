@@ -89,6 +89,23 @@ class Predict:
 
 
 @dataclass
+class Choose:
+    """A question about code that running it can't answer, such as what a whole script is for."""
+    id: str
+    prompt: str
+    code: str  # has to run; the answer is the author's word
+    options: list[str]
+    answer: int
+    why: str  # shown after answering
+    setup: str = ""
+    note: str = ""  # the Python rules the question relies on (small HTML), shown above it
+    given: dict[str, str] = field(default_factory=dict)  # label -> text shown instead of the raw setup
+    holds: dict[str, str] = field(default_factory=dict)  # variable -> what it holds, where running the code can't tell
+    lang: str = "python"  # or "shell": the code is Linux commands
+    type: str = field(default="choose", init=False)
+
+
+@dataclass
 class SpotBug:
     id: str
     prompt: str
@@ -144,7 +161,7 @@ class Code:
     type: str = field(default="code", init=False)
 
 
-Step = Union[Explain, TapFill, Reorder, Predict, SpotBug, AnotherWay, Code]
+Step = Union[Explain, TapFill, Reorder, Predict, Choose, SpotBug, AnotherWay, Code]
 
 
 # ------------------------------------------------------------------ structure
@@ -270,13 +287,13 @@ def value_of(setup, code, target, lang="python"):
             return True, _shell_outcome(code, setup)[0]
         except Exception as exc:
             return False, type(exc).__name__
-    ns: dict = {}
+    ns: dict = {"__name__": "__main__"}
     fresh_simulators()
     try:
-        with _in_dir_with({}):  # like the app, every run gets its own empty folder
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), _in_dir_with({}):  # like the app, every run gets its own empty folder
             exec(setup, ns)
             exec(code, ns)
-    except Exception as exc:  # a variant that raises is "not the same"
+    except (Exception, SystemExit) as exc:  # a variant that raises is "not the same"
         return False, type(exc).__name__
     return True, ns.get(target)
 
@@ -299,17 +316,17 @@ def _outcome(code, setup, lang="python"):
             return _shell_outcome(code, setup)
         except Exception:
             return None
-    ns: dict = {}
+    ns: dict = {"__name__": "__main__"}
     fresh_simulators()
     out = io.StringIO()
     try:
-        with contextlib.redirect_stdout(out), warnings.catch_warnings(), _in_dir_with({}):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), warnings.catch_warnings(), _in_dir_with({}):
             warnings.simplefilter("ignore")
             exec(setup, ns)
             exec(code, ns)
-    except Exception:
+    except (Exception, SystemExit):
         return None
-    return out.getvalue() or repr({k: v for k, v in ns.items() if k != "__builtins__" and not callable(v)})
+    return out.getvalue() or repr({k: v for k, v in ns.items() if not k.startswith("__") and not callable(v)})
 
 
 def _check_only_one_answer(step):
@@ -363,6 +380,12 @@ def _validate_step(step):
         result = _check_runnable(sid, "code", step.code, "", setup=step.setup, lang=step.lang)
         if result["stdout"].strip() != step.options[step.answer].strip():
             _fail(sid, f"real output {result['stdout'].strip()!r} is not option {step.answer}")
+    elif isinstance(step, Choose):
+        if not 0 <= step.answer < len(step.options) or len(set(step.options)) != len(step.options):
+            _fail(sid, "needs different options and an answer that is one of them")
+        if not step.why.strip():
+            _fail(sid, "say why the answer is right")
+        _check_runnable(sid, "code", step.code, "", setup=step.setup, lang=step.lang)
     elif isinstance(step, SpotBug):
         lines = step.code.splitlines()
         if not 0 <= step.bug_line < len(lines):

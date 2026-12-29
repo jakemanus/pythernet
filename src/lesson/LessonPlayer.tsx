@@ -8,7 +8,7 @@ import './LessonPlayer.css'
 import { predictAnswer, tapFillAnswer } from './answers'
 import { CodeGuide } from './CodeGuide'
 import { Given } from './Given'
-import { AnotherWay, Predict, Reorder, SpotBug, TapFill } from './TapSteps'
+import { AnotherWay, Choose, Predict, Reorder, SpotBug, TapFill } from './TapSteps'
 import { Dock, RunResultView } from './RunResultView'
 
 export type PythonRunner = { run(input: RunInput): Promise<RunResult> }
@@ -72,6 +72,9 @@ export function LessonPlayer({ lesson, runner, record, onDone, onExit, quiz = fa
     case 'predict':
       body = <Predict key={key} step={step} locked={locked} onCheck={checked} />
       break
+    case 'choose':
+      body = <Choose key={key} step={step} locked={locked} onCheck={checked} />
+      break
     case 'tap_fill':
       body = <TapFill key={key} step={step} locked={locked} onCheck={checked} />
       break
@@ -120,6 +123,13 @@ export function LessonPlayer({ lesson, runner, record, onDone, onExit, quiz = fa
 function Feedback({ step, correct, quiz }: { step: Step; correct: boolean; quiz: boolean }) {
   let answer: React.ReactNode = null
   if (step.type === 'predict') answer = <pre className="feedback__code">{predictAnswer(step)}</pre>
+  if (step.type === 'choose')
+    answer = (
+      <>
+        {!correct && <p>{step.options[step.answer]}</p>}
+        <p className="feedback__when">{step.why}</p>
+      </>
+    )
   if (step.type === 'tap_fill') answer = <pre className="feedback__code">{tapFillAnswer(step)}</pre>
   if (step.type === 'reorder') answer = <pre className="feedback__code">{step.lines.join('\n')}</pre>
   if (step.type === 'another_way')
@@ -145,7 +155,7 @@ function Feedback({ step, correct, quiz }: { step: Step; correct: boolean; quiz:
   return (
     <div className={`result ${correct ? 'is-pass' : 'is-fail'}`} role="status">
       <p className="result__head">{correct ? 'Correct!' : quiz ? 'Not quite.' : "Not quite. You'll see this one again before the end."}</p>
-      {(!correct || step.type === 'spot_bug' || step.type === 'another_way') && answer && (
+      {(!correct || step.type === 'spot_bug' || step.type === 'another_way' || step.type === 'choose') && answer && (
         <div className="feedback">
           {!correct && step.type !== 'spot_bug' && step.type !== 'another_way' && <p>The answer:</p>}
           {answer}

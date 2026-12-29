@@ -36,6 +36,9 @@ KINDS = {
     "IPv4Interface": ("an address with its network, not text", "interface objects"),
     "IPv6Address": ("an IPv6 address object, not text", "IPv6 address objects"), "IPv6Network": ("an IPv6 network object, not text", "IPv6 network objects"),
     "StringIO": ("an open file", "open files"), "TextIOWrapper": ("an open file", "open files"), "DictReader": ("a CSV reader that gives one dict per row", "CSV readers"),
+    "DictWriter": ("a CSV writer that takes dicts: you give it rows and it writes them to its file", "CSV writers"),
+    "ArgumentParser": ("a parser: it reads what was typed after the script's name", "parsers"),
+    "Namespace": ("an object with what was typed, one value per argument", "argument objects"),
     "reader": ("a CSV reader that gives one list per row", "CSV readers"), "writer": ("a CSV writer: you give it rows and it writes them to its file", "CSV writers"),
 }
 
@@ -259,9 +262,9 @@ def watch(code, setup="", after=""):
             seen[key] = _Binding(name, scope, role, line, value)
         return True
 
-    ns = {"__name__": "__learner__", REC: rec, "check": lambda *a: None, "check_style": lambda **k: None}
+    ns = {"__name__": "__main__", REC: rec, "check": lambda *a: None, "check_style": lambda **k: None}
     fresh_simulators()
-    with contextlib.redirect_stdout(io.StringIO()), warnings.catch_warnings():
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), warnings.catch_warnings():
         warnings.simplefilter("ignore")
         for source in (setup, code, after):
             if source is after:
@@ -358,7 +361,7 @@ def _filled(step):
 def question_code(step):
     """Every piece of code a question shows, with blanks filled and bugs fixed."""
     kind = getattr(step, "type", "lab")
-    if kind == "predict":
+    if kind in ("predict", "choose"):
         return [step.code]
     if kind == "tap_fill":
         return [_filled(step)]

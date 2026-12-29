@@ -27,6 +27,7 @@ CALLS = {  # functions and methods, by name
     "min": "<code>min(x)</code> gives the smallest item.",
     "max": "<code>max(x)</code> gives the biggest item.",
     "any": "<code>any(x)</code> is True when at least one item is true.",
+    "all": "<code>all(x)</code> is True when every item is true.",
     "round": "<code>round(x)</code> rounds to a whole number. <code>round(x, 1)</code> keeps one decimal.",
     "range": "<code>range(3)</code> counts 0, 1, 2.",
     "enumerate": "<code>enumerate(x)</code> gives each item's position along with the item.",
@@ -40,6 +41,8 @@ CALLS = {  # functions and methods, by name
     "seek": "<code>f.seek(0)</code> goes back to the start of the file.",
     "reader": "<code>csv.reader(f)</code> gives each line of a CSV file as a list of its fields.",
     "DictReader": "<code>csv.DictReader(f)</code> gives each row of a CSV file as a dict, with the header line's words as the keys.",
+    "DictWriter": "<code>csv.DictWriter(f, fields)</code> writes dicts to a file as CSV rows, with the columns in the order of fields.",
+    "writeheader": "<code>.writeheader()</code> writes the header line.",
     "writer": "<code>csv.writer(f)</code> writes rows to a file as CSV, with quotes where they're needed.",
     "writerow": "<code>.writerow(x)</code> writes the list x as one row.",
     "writerows": "<code>.writerows(x)</code> writes a list of rows.",
@@ -89,10 +92,15 @@ CALLS = {  # functions and methods, by name
     "post": "<code>requests.post(url, json=...)</code> sends data to an API.",
     "patch": "<code>requests.patch(url, json=...)</code> asks an API to change part of something.",
     "raise_for_status": "<code>r.raise_for_status()</code> raises an error if the API answered with an error code, and does nothing otherwise.",
+    "exit": "<code>sys.exit(2)</code> ends the script with exit code 2. 0 means it worked, anything else means it didn't.",
+    "ArgumentParser": "<code>argparse.ArgumentParser()</code> makes a parser: it reads what was typed after the script's name.",
+    "add_argument": "<code>parser.add_argument(\"name\")</code> says what may be typed. A name that starts with <code>--</code> is an option that can be left out.",
+    "parse_args": "<code>parser.parse_args()</code> reads what was typed and gives an object with one value per argument, such as <code>args.name</code>. If it doesn't fit, it prints a usage message and stops the script.",
     "Session": "<code>requests.Session()</code> keeps settings such as the login for every request made with it.",
 }
 
 ATTRIBUTES = {  # read without calling
+    "argv": "<code>sys.argv</code> is a list of the words typed after <code>python</code>, starting with the script's own name.",
     "__name__": "<code>type(e).__name__</code> is the name of e's type as text, such as <code>ValueError</code>.",
     "status_code": "<code>r.status_code</code> is the number the API answered with. 200 means OK.",
     "ok": "<code>r.ok</code> is True when the API's answer wasn't an error.",
@@ -149,6 +157,7 @@ def _compares(*ops):
 
 
 SYNTAX = [
+    (lambda n: isinstance(n, ast.Name) and n.id == "__name__", r"__main__", "<code>if __name__ == \"__main__\":</code> is true when you start the file with <code>python script.py</code>. When another script imports the file, the lines under it are skipped."),
     (_opens("w"), r"\"w\"|&quot;w&quot;", "<code>open(name, \"w\")</code> opens a file to write a new version of it. If the file exists, that empties it straight away."),
     (_opens("a"), r"\"a\"|&quot;a&quot;", "<code>open(name, \"a\")</code> opens a file to write more: it adds to the end and keeps what's there."),
     (_opens("r+"), r"\"r\+\"", "<code>open(name, \"r+\")</code> opens a file to read and write, without emptying it."),
@@ -263,6 +272,9 @@ def pieces(codes, note="", setup=""):
                 if name in own:
                     if not re.search(rf"\b{re.escape(name)}\b", note):
                         say(f"<code>{name}(...)</code> runs the function called {name}, defined on this page.")
+                elif isinstance(n.func, ast.Subscript):
+                    if "](" not in note and "(...)" not in note:
+                        say("<code>jobs[name](x)</code> looks up a function stored in a dict, then runs it.")
                 elif name == "get" and getattr(n.func.value, "id", "") == "requests":
                     if "requests.get" not in note:
                         say("<code>requests.get(url)</code> asks an API for data and gives back its reply.")
@@ -275,6 +287,9 @@ def pieces(codes, note="", setup=""):
                     for spot, covered, text in PATTERNS:
                         if re.search(spot, str(n.args[0].value)) and covered not in note:
                             say(text)
+            elif isinstance(n, ast.Attribute) and getattr(n.value, "id", "") == "args":
+                if "args." not in note:
+                    say("<code>args.name</code> is what was typed for the argument called name.")
             elif isinstance(n, ast.Attribute) and not _called(tree, n):
                 named(n.attr, next((t for t in (ERRORS, ATTRIBUTES, CALLS) if n.attr in t), ATTRIBUTES))
             elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id not in own:
