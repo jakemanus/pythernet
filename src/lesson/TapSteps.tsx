@@ -1,7 +1,7 @@
 // The keyboard-free step types: predict, tap-fill, reorder, spot-the-bug and another-way.
 // Each one collects an answer, grades it on Check, then shows the right answer while locked.
 import { useMemo, useState } from 'react'
-import type { AnotherWayStep, PredictStep, ReorderStep, SpotBugStep, TapFillStep } from '../course/course'
+import type { AnotherWayStep, ChooseStep, PredictStep, ReorderStep, SpotBugStep, TapFillStep } from '../course/course'
 import { pieces } from './answers'
 import { CodeGuide } from './CodeGuide'
 import { Given } from './Given'
@@ -19,7 +19,8 @@ export function CheckDock({ disabled, busy, onClick }: { disabled: boolean; busy
   )
 }
 
-export function Predict({ step, locked, onCheck }: StepProps<PredictStep>) {
+/** Pick one answer: what the code prints, or with `words`, a sentence about it. */
+export function Predict({ step, locked, onCheck, words = false }: StepProps<PredictStep | ChooseStep> & { words?: boolean }) {
   const [pick, setPick] = useState<number | null>(null)
   return (
     <>
@@ -32,7 +33,7 @@ export function Predict({ step, locked, onCheck }: StepProps<PredictStep>) {
           <button
             key={i}
             type="button"
-            className={`option${pick === i ? ' is-picked' : ''}${locked && i === step.answer ? ' is-right' : ''}`}
+            className={`option${words ? ' option--words' : ''}${pick === i ? ' is-picked' : ''}${locked && i === step.answer ? ' is-right' : ''}`}
             aria-pressed={pick === i}
             disabled={locked}
             onClick={() => setPick(i)}
@@ -97,6 +98,10 @@ export function TapFill({ step, locked, onCheck }: StepProps<TapFillStep>) {
       )}
     </>
   )
+}
+
+export function Choose({ step, locked, onCheck }: StepProps<ChooseStep>) {
+  return <Predict step={step} locked={locked} onCheck={onCheck} words />
 }
 
 /** Same shuffle every time for a step, and never the answer itself. */

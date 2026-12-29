@@ -2,7 +2,7 @@
 import pytest
 
 from pfpp.schema import (
-    AnotherWay, Code, ContentError, Course, Drill, Explain, Lab, Lesson, Predict, Reorder, Rewrite, SpotBug, TapFill, Unit,
+    AnotherWay, Choose, Code, ContentError, Course, Drill, Explain, Lab, Lesson, Predict, Reorder, Rewrite, SpotBug, TapFill, Unit,
     Variant, validate,
 )
 
@@ -277,3 +277,12 @@ def test_steps_that_write_files_start_in_an_empty_folder_every_time(tmp_path, mo
     )
     validate(course_with(another, tap, code_step(setup=write)))
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_choose_question_needs_code_that_runs_and_a_reason():
+    def ask(**kw):
+        return Choose(**{"id": "q9", "prompt": "What is this for?", "code": "print(1)", "options": ["A", "B"], "answer": 1, "why": "Because.", **kw})
+    validate(quiz_course([ask(), predict(2), predict(3), predict(4)]))
+    for broken in ({"why": " "}, {"code": "print(x)"}, {"answer": 2}, {"options": ["A", "A"]}):
+        with pytest.raises(ContentError, match="q9"):
+            validate(quiz_course([ask(**broken), predict(2), predict(3), predict(4)]))

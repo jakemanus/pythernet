@@ -112,3 +112,15 @@ def test_a_shell_step_checks_what_was_printed_the_exit_code_and_a_second_run():
 def test_a_shell_mistake_is_reported_with_its_line():
     r = run('echo ok\necho "open', "", "", "shell")
     assert not r["ok"] and r["error"]["line"] == 2 and "never closed" in r["error"]["message"]
+
+
+def test_code_runs_like_a_script_that_was_started_with_nothing_after_its_name():
+    r = run('import sys\nif __name__ == "__main__":\n    print(sys.argv)', "")
+    assert r["stdout"] == "['script.py']\n"
+
+
+def test_what_was_typed_is_forgotten_after_the_run_and_errors_for_people_are_shown():
+    import sys
+    before = list(sys.argv)
+    r = run('import sys\nprint(sys.argv[1])\nprint("careful", file=sys.stderr)', "", 'import sys\nsys.argv = ["a.py", "leaf1"]')
+    assert r["stdout"] == "leaf1\ncareful\n" and sys.argv == before

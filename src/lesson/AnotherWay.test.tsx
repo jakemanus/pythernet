@@ -29,6 +29,19 @@ function play(steps: Step[]) {
 }
 const variant = (code: string) => screen.getByRole('group', { name: code })
 
+describe('choose', () => {
+  it('asks for a sentence, then says why the right one is right', async () => {
+    const events = play([
+      { id: 'q', type: 'choose', prompt: 'What is it for?', code: 'print(1)', options: ['It saves a file.', 'It prints a number.'], answer: 1, why: 'Nothing is opened.' },
+      code,
+    ])
+    await userEvent.click(screen.getByRole('button', { name: 'It saves a file.' }))
+    await userEvent.click(screen.getByRole('button', { name: /^check$/i }))
+    expect(screen.getByRole('status')).toHaveTextContent(/not quite.*the answer:.*it prints a number\..*nothing is opened\./i)
+    expect(events[0]).toMatchObject({ stepId: 'q', kind: 'tap', correct: false })
+  })
+})
+
 describe('another way', () => {
   it('shows the reference and each variant; you mark each same or different', async () => {
     const events = play([another, code])

@@ -158,10 +158,12 @@ def run(code, checks, setup="", lang="python"):
     def check_style(uses=(), avoids=()):
         results.extend(_style_results(code, uses, avoids))
 
-    namespace = {"__name__": "__learner__", "check": check}
+    namespace = {"__name__": "__main__", "check": check}  # as if it was started with python script.py
     out = io.StringIO()
     error = None
-    with contextlib.redirect_stdout(out):
+    typed = sys.argv
+    sys.argv = ["script.py"]  # setup can say what was typed after it
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         try:
             if setup:
                 exec(compile(setup, "<setup>", "exec"), namespace)
@@ -175,6 +177,8 @@ def run(code, checks, setup="", lang="python"):
             error = _describe_error(exc, {"<setup>": setup, LEARNER_FILE: code, "<checks>": checks})
             if _came_from_learner(exc):
                 results = []  # checks never ran against working code
+        finally:
+            sys.argv = typed
     ok = error is None and all(r["passed"] for r in results)
     return {"ok": ok, "stdout": out.getvalue(), "error": error, "checks": results}
 

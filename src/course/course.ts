@@ -23,6 +23,8 @@ type Shown = Explained & {
 export type TapFillStep = Shown & { id: string; type: 'tap_fill'; prompt: string; code: string; tokens: string[]; answer: string[]; setup?: string }
 export type ReorderStep = Shown & { id: string; type: 'reorder'; prompt: string; lines: string[]; setup?: string }
 export type PredictStep = Shown & { id: string; type: 'predict'; prompt: string; code: string; options: string[]; answer: number; setup?: string }
+/** About code that running it can't answer, such as what a whole script is for. */
+export type ChooseStep = Shown & { id: string; type: 'choose'; prompt: string; code: string; options: string[]; answer: number; why: string; setup?: string }
 export type SpotBugStep = Shown & {
   id: string; type: 'spot_bug'; prompt: string; code: string; bug_line: number; fixed_line: string; explanation: string; setup?: string
 }
@@ -40,7 +42,7 @@ export type CodeStep = Shown & {
 }
 /** A review card: the old answer to code step `of` as the starter, to write again in another style. */
 export type Rewrite = CodeStep & { of: string; when_to_use: string }
-export type Step = ExplainStep | TapFillStep | ReorderStep | PredictStep | SpotBugStep | AnotherWayStep | CodeStep
+export type Step = ExplainStep | TapFillStep | ReorderStep | PredictStep | ChooseStep | SpotBugStep | AnotherWayStep | CodeStep
 
 export type Lesson = { id: string; title: string; minutes: number; steps: Step[] }
 export type Lab = Explained & {
